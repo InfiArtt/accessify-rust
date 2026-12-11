@@ -98,6 +98,9 @@ impl WebApi {
 	}
 
 	/// Search for `query` among items of `kind` (`track`, `album`, `artist`, `playlist`, `show`, `episode`, `audiobook`).
+	///
+	/// No `market=from_token`: on search, Spotify refuses it ("Insufficient client scope") unless the
+	/// token has `user-read-private`, which tokens from earlier versions lack.
 	pub fn search(&self, query: &str, kind: &str, offset: u32) -> Result<Page, String> {
 		let limit = self.config.effective_search_limit();
 		let reply = self.get(
@@ -107,7 +110,6 @@ impl WebApi {
 				("type", kind.into()),
 				("limit", limit.to_string()),
 				("offset", offset.to_string()),
-				("market", "from_token".into()),
 			],
 		)?;
 		Ok(Page::from_json(&reply[format!("{kind}s")]))
@@ -665,9 +667,10 @@ pub(crate) mod tests {
 		assert_eq!(page.items[0].name, "Lagu");
 		let line = seen.lock().unwrap()[0].clone();
 		assert!(
-			line.starts_with("GET /search?q=new%20song&type=track&limit=10&offset=0"),
+			line.starts_with("GET /search?q=new%20song&type=track&limit=10&offset=0 "),
 			"{line}"
 		);
+		assert!(!line.contains("market"), "{line}");
 	}
 
 	#[test]

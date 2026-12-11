@@ -4,6 +4,14 @@ Each version gets a `## Version <version>` section; pushing a new version in `Ca
 publishes it as a GitHub release with that section as its notes. Changes not released yet go under
 `## Unreleased`.
 
+## Version 0.3.1
+
+Bug fixes:
+
+* Searching failed with "Spotify refused (403): Insufficient client scope": Spotify no longer
+  takes the market setting on a search without an extra permission. Search now leaves it out, so it
+  works without signing in again.
+
 ## Version 0.3.0
 
 * An equalizer for Spotify only: Spotify's own six-band equalizer, which Soloist carries inside, so
