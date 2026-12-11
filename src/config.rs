@@ -46,6 +46,8 @@ pub struct Config {
 	pub announce_tracks: bool,
 	/// Play the short interface sounds (moving, edges, opening, closing).
 	pub ui_sounds: bool,
+	/// Ask GitHub for a newer Accessify at start.
+	pub check_for_updates: bool,
 	/// Let the arrows go round from the last item to the first and back.
 	pub wrap_lists: bool,
 	/// What typing in the search field speaks: "characters", "words", "both" or "off".
@@ -81,6 +83,7 @@ impl Default for Config {
 			page_size: 50,
 			announce_tracks: true,
 			ui_sounds: true,
+			check_for_updates: true,
 			wrap_lists: false,
 			typing_echo: "characters".into(),
 			volume_step: 5,

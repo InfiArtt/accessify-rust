@@ -38,6 +38,13 @@ pub enum Event {
 	/// The output devices, to choose from.
 	AudioDevices(Result<Vec<crate::audio::Device>, String>),
 	Notice(String),
+	/// GitHub's answer about a newer Accessify; `manual` when the user asked.
+	UpdateChecked {
+		result: Result<Option<crate::updater::Release>, String>,
+		manual: bool,
+	},
+	/// The new Accessify is in place (its path), or why not.
+	Updated(Result<std::path::PathBuf, String>),
 	/// Something Soloist wrote in its log.
 	SoloistLog(crate::soloist::LogNote),
 }
@@ -238,6 +245,10 @@ enum MenuAction {
 	SetupNetwork,
 	SetupSignIn,
 	SetupPair,
+	/// Download and install the newer Accessify.
+	UpdateNow,
+	/// Read what changed in the newer Accessify.
+	UpdateNotes,
 	/// Play on this output device (`None`: the system's default), given as ID and name.
 	Output(Option<(String, String)>),
 	Close,
@@ -291,6 +302,12 @@ pub struct App {
 	soloist_days_left: Option<u32>,
 	/// Spotify refused the API key at Soloist's last login.
 	key_rejected: bool,
+	/// The build expires soon: fetch the new one once nothing plays. Done at most once a run.
+	soloist_update_due: bool,
+	soloist_auto_updated: bool,
+	/// A newer Accessify, when GitHub has one; and whether it is downloading.
+	update: Option<crate::updater::Release>,
+	updating: bool,
 	signed_in: bool,
 	pairing: bool,
 	/// Soloist was started by the client, so the client can stop it to pair.
@@ -334,6 +351,10 @@ impl App {
 			soloist_version: None,
 			soloist_days_left: None,
 			key_rejected: false,
+			soloist_update_due: false,
+			soloist_auto_updated: false,
+			update: None,
+			updating: false,
 			signed_in,
 			pairing: false,
 			owns_soloist: false,
@@ -359,6 +380,9 @@ impl App {
 			self.out.push(Effect::LoadLibrary);
 		} else {
 			self.open_setup();
+		}
+		if self.config.check_for_updates {
+			self.out.push(Effect::CheckForUpdate { manual: false });
 		}
 		self.take()
 	}
@@ -443,6 +467,17 @@ impl App {
 			}
 			Event::SignedIn(Err(reason)) | Event::Notice(reason) => self.out.say(reason),
 			Event::SoloistLog(note) => self.soloist_log(note),
+			Event::UpdateChecked { result, manual } => self.update_checked(result, manual),
+			Event::Updated(Ok(path)) => {
+				self.out.sound(Sound::Loaded);
+				self.out.say_now(s::UPDATED);
+				self.out.push(Effect::Relaunch(path));
+			}
+			Event::Updated(Err(reason)) => {
+				self.updating = false;
+				self.out.sound(Sound::Error);
+				self.out.say(s::update_failed(&reason));
+			}
 			Event::Paired(result) => {
 				self.pairing = false;
 				self.out.say(match result {
@@ -1044,6 +1079,11 @@ impl App {
 				MenuAction::SetupNetwork => return self.allow_network(),
 				MenuAction::SetupSignIn => return self.sign_in(),
 				MenuAction::SetupPair => return self.pair_status(),
+				MenuAction::UpdateNotes => return self.read_update_notes(),
+				MenuAction::UpdateNow => {
+					self.menu = None;
+					return self.install_update();
+				}
 				MenuAction::Close => return self.close_menu(),
 				MenuAction::Output(device) => {
 					self.menu = None;
@@ -1261,7 +1301,10 @@ impl App {
 			LogNote::Version(version) => self.soloist_version = Some(version),
 			LogNote::ExpiresIn(days) => {
 				self.soloist_days_left = Some(days);
-				if days <= EXPIRY_WARNING_DAYS {
+				if days <= SOLOIST_UPDATE_DAYS && !self.soloist_auto_updated {
+					self.soloist_update_due = true;
+					self.update_soloist_when_quiet();
+				} else if days <= EXPIRY_WARNING_DAYS {
 					self.out.say(s::expires_soon(days));
 				}
 			}
@@ -1285,6 +1328,92 @@ impl App {
 		self.refresh_settings();
 	}
 
+	/// Fetch the new Soloist build when one is due and nothing plays, so no song is cut off.
+	fn update_soloist_when_quiet(&mut self) {
+		if !self.soloist_update_due
+			|| self.playback.is_playing()
+			|| self.soloist_state == SoloistState::Installing
+		{
+			return;
+		}
+		self.soloist_update_due = false;
+		self.soloist_auto_updated = true;
+		self.install_soloist();
+		self.out
+			.say(s::soloist_auto_update(self.soloist_days_left.unwrap_or(0)));
+	}
+
+	// --- Accessify's own updates -------------------------------------------------------------
+
+	fn update_checked(&mut self, result: Result<Option<crate::updater::Release>, String>, manual: bool) {
+		match result {
+			Ok(Some(release)) => {
+				let text = s::update_available(&release.version, crate::updater::VERSION);
+				self.update = Some(release);
+				self.refresh_settings();
+				if manual || (self.menu.is_none() && self.settings.is_none()) {
+					self.open_update_menu(&text);
+				} else {
+					// The setup or a menu is open: say it, and leave the update in the settings.
+					self.out.say(text);
+				}
+			}
+			Ok(None) if manual => self.out.say_now(s::up_to_date(crate::updater::VERSION)),
+			Err(reason) if manual => {
+				self.out.sound(Sound::Error);
+				self.out.say_now(s::check_failed(&reason));
+			}
+			Ok(None) | Err(_) => {}
+		}
+	}
+
+	fn open_update_menu(&mut self, text: &str) {
+		let mut list = ListBox::new(vec![s::UPDATE_NOW.into(), s::WHATS_NEW.into(), s::LATER.into()]);
+		list.select(0);
+		self.settings = None;
+		self.out.sound(Sound::Open);
+		self.out.say_now(format!("{text} {}", list.describe()));
+		self.menu = Some(Menu {
+			list,
+			actions: vec![MenuAction::UpdateNow, MenuAction::UpdateNotes, MenuAction::Close],
+			is_setup: false,
+		});
+	}
+
+	fn read_update_notes(&mut self) {
+		let notes = self
+			.update
+			.as_ref()
+			.map_or_default(|r| crate::updater::plain_notes(&r.notes));
+		self.out.say_now(if notes.is_empty() {
+			s::NO_NOTES.to_owned()
+		} else {
+			notes
+		});
+	}
+
+	/// The Update button in the settings: install the update GitHub has, or ask it first.
+	fn update_app(&mut self) {
+		if self.update.is_some() {
+			self.install_update();
+		} else {
+			self.out.say_now(s::CHECKING_UPDATES);
+			self.out.push(Effect::CheckForUpdate { manual: true });
+		}
+	}
+
+	fn install_update(&mut self) {
+		let Some(release) = self.update.clone() else {
+			return;
+		};
+		if self.updating {
+			return;
+		}
+		self.updating = true;
+		self.out.say_now(s::updating(&release.version));
+		self.out.push(Effect::InstallUpdate(Box::new(release)));
+	}
+
 	fn save_config(&mut self) {
 		self.out.push(Effect::SaveConfig(Box::new(self.config.clone())));
 	}
@@ -1293,7 +1422,8 @@ impl App {
 
 	fn settings_tabs(&self) -> Vec<(&'static str, Vec<Setting>)> {
 		let soloist = s::soloist_build(self.soloist_version.as_deref(), self.soloist_days_left);
-		settings::tabs(&self.config, self.signed_in, &soloist)
+		let update = self.update.as_ref().map(|r| r.version.as_str());
+		settings::tabs(&self.config, self.signed_in, &soloist, update)
 	}
 
 	fn current_setting(&self) -> Option<Setting> {
@@ -1438,6 +1568,7 @@ impl App {
 	fn press_setting(&mut self, id: Id) {
 		match id {
 			Id::UpdateSoloist => self.install_soloist(),
+			Id::UpdateApp => self.update_app(),
 			Id::AllowNetwork => self.allow_network(),
 			Id::OutputDevice => self.choose_output(),
 			Id::PairAgain => self.pair(),
@@ -1933,11 +2064,14 @@ impl App {
 			Change::Queue => self.refresh_queue(),
 			Change::Status | Change::Volume | Change::Options | Change::Nothing => {}
 		}
+		self.update_soloist_when_quiet();
 	}
 }
 
 /// From how many days before a Soloist build stops working the app says so.
 const EXPIRY_WARNING_DAYS: u32 = 7;
+/// How many days before a Soloist build stops working the app fetches the new one by itself.
+const SOLOIST_UPDATE_DAYS: u32 = 3;
 
 const SEARCH_KINDS_LEN: usize = s::SEARCH_KINDS.len();
 

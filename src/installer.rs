@@ -34,23 +34,14 @@ pub fn install(dir: &Path) -> Result<PathBuf, String> {
 pub fn unpack(zip: &[u8], dir: &Path) -> Result<PathBuf, String> {
 	let unpacking = dir.join("unpacking");
 	let _ = std::fs::remove_dir_all(&unpacking);
-	std::fs::create_dir_all(&unpacking).map_err(|e| format!("{}: {e}", unpacking.display()))?;
-	let archive = dir.join("download.zip");
-	std::fs::write(&archive, zip).map_err(|e| format!("{}: {e}", archive.display()))?;
-	// Windows 10 and later have bsdtar, which unpacks zip files.
-	let mut tar = Command::new("tar");
-	tar.arg("-xf").arg(&archive).arg("-C").arg(&unpacking);
-	hide_console(&mut tar);
-	let status = tar.status().map_err(|e| format!("tar: {e}"))?;
-	let _ = std::fs::remove_file(&archive);
-	let found = status.success().then(|| find_exe(&unpacking)).flatten();
+	if unzip(zip, &unpacking).is_err() {
+		let _ = std::fs::remove_dir_all(&unpacking);
+		return Err("The Soloist download could not be unpacked.".into());
+	}
+	let found = find_exe(&unpacking);
 	let Some(folder) = found.as_ref().and_then(|exe| exe.parent()) else {
 		let _ = std::fs::remove_dir_all(&unpacking);
-		return Err(if status.success() {
-			"The Soloist download holds no soloist.exe.".into()
-		} else {
-			"The Soloist download could not be unpacked.".into()
-		});
+		return Err("The Soloist download holds no soloist.exe.".into());
 	};
 	let current = dir.join("current");
 	if current.exists() && std::fs::remove_dir_all(&current).is_err() {
@@ -68,6 +59,32 @@ pub fn unpack(zip: &[u8], dir: &Path) -> Result<PathBuf, String> {
 		}
 	}
 	Ok(current.join("soloist.exe"))
+}
+
+/// Windows' own tar (bsdtar, in Windows 10 and later), which unpacks zip files. Named in full, since
+/// another tar on the PATH (Git's, say) may not read zips.
+pub fn tar_path() -> PathBuf {
+	std::env::var_os("SystemRoot")
+		.map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+		.join("System32")
+		.join("tar.exe")
+}
+
+/// Unpack `zip` into the new folder `into`.
+pub fn unzip(zip: &[u8], into: &Path) -> Result<(), String> {
+	std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+	let archive = into.with_extension("zip");
+	std::fs::write(&archive, zip).map_err(|e| format!("{}: {e}", archive.display()))?;
+	let mut tar = Command::new(tar_path());
+	tar.arg("-xf").arg(&archive).arg("-C").arg(into);
+	hide_console(&mut tar);
+	let status = tar.status().map_err(|e| format!("tar: {e}"));
+	let _ = std::fs::remove_file(&archive);
+	if status?.success() {
+		Ok(())
+	} else {
+		Err("The download could not be unpacked.".into())
+	}
 }
 
 /// The `soloist.exe` in `dir` or a folder below it.
@@ -107,7 +124,7 @@ mod tests {
 		std::fs::create_dir_all(source.join("soloist_release")).unwrap();
 		std::fs::write(source.join("soloist_release").join("soloist.exe"), b"exe").unwrap();
 		let zip = dir.join("made.zip");
-		let status = Command::new("tar")
+		let status = Command::new(tar_path())
 			.arg("-a")
 			.arg("-cf")
 			.arg(&zip)
@@ -130,7 +147,7 @@ mod tests {
 		assert_eq!(exe, builds.join("current").join("soloist.exe"));
 		assert_eq!(std::fs::read(&exe).unwrap(), b"exe");
 		assert!(!builds.join("build-1").exists());
-		assert!(!builds.join("download.zip").exists());
+		assert!(!builds.join("unpacking.zip").exists());
 		assert!(!builds.join("unpacking").exists());
 		// An update lands in the same place.
 		std::fs::write(builds.join("current").join("old.txt"), b"old").unwrap();

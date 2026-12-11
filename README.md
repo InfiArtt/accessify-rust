@@ -9,15 +9,18 @@ app. There is no file to edit and nothing to restart.
 ## What you need
 
 * Windows 10 or later, 64-bit, NVDA, and Spotify Premium.
-* `nvdaControllerClient.dll` (64-bit) next to `accessify.exe`. Without it the app is silent.
+* The zip of the latest release from [Releases](https://github.com/InfiArtt/accessify-rust/releases),
+  unpacked into a folder of its own. It holds `accessify.exe` and NVDA's `nvdaControllerClient.dll`,
+  which must stay next to it: without it the app is silent.
 
 ## First start
 
 The app opens **Setup** by itself and lands on the first step not done yet. Up and Down move between
 the steps, Enter does one; each step says when it is done.
 
-1. **Soloist**: Enter downloads the official Windows build from Spotify and installs it. When a build
-   expires (Spotify's builds last 90 days), the app downloads the new one by itself.
+1. **Soloist**: Enter downloads the official Windows build from Spotify and installs it. Spotify's
+   builds last 90 days; three days before one stops working, the app fetches the new one by itself,
+   once nothing plays.
 2. **Soloist API key**: Enter opens Spotify's page. Sign in, create a key and copy it.
 3. **Paste the API key**: back in the app, Enter takes the key from the clipboard and starts Soloist.
 4. **Spotify sign-in**: Enter opens the browser to sign in. No app of your own is needed.
@@ -66,8 +69,17 @@ Accessify says so.
 ## What Soloist's log tells
 
 Accessify follows Soloist's log for what its WebSocket doesn't say. When Spotify refuses the API key,
-it says so and opens the setup on the key step. A week before the build stops working it says that too,
-and the settings show the version and the days left.
+it says so and opens the setup on the key step. The settings show the build's version and the days it
+has left; a week before it stops working Accessify says so, and three days before it fetches the new
+build.
+
+## Updates
+
+At start Accessify asks GitHub whether a newer version is out. If one is, it says so and offers
+Update now, What's new and Later. Update now downloads the release, checks it against the checksum
+GitHub gives, puts the new files in place and starts the new version. Settings, Interface tab: check
+for updates at start (on by default), and Check for updates now, which turns into Update to Accessify
+<version> once one is known.
 
 ## Keys
 
@@ -88,7 +100,6 @@ Press F1 in the app for the full list. The main ones follow Spotify's desktop ap
 
 * Its WebSocket API only controls playback and the queue; search and the library use the Web API.
 * `add_to_queue` takes songs only.
-* Soloist has no audio device choice of its own; Accessify routes it through Windows (see above).
 * There is no logout; to change accounts, pair the device again.
 
 ## Building
@@ -96,8 +107,16 @@ Press F1 in the app for the full list. The main ones follow Spotify's desktop ap
 Needs Rust (`stable-x86_64-pc-windows-gnu` is enough):
 
 ```powershell
-.\build.ps1 -NvdaDll "C:\path\to\nvdaControllerClient.dll"
+.\build.ps1
 ```
+
+It copies NVDA's controller client from `third_party\nvda` (LGPL 2.1, see its `license.txt`) next to
+the program.
+
+GitHub builds every push to `main` (`.github/workflows/build.yml`, with the Cargo build cached): format,
+clippy, tests, a release build and the zip. When the `version` in `Cargo.toml` has no release yet, it
+publishes one, with that version's section of `CHANGELOG.md` as its notes; the app's updater finds it
+there. So, to release: raise the version, add its `## Version` section, and push.
 
 Tests: `cargo test`; lint: `cargo clippy --all-targets`; format: `cargo fmt`. The dependencies avoid
 `raw-dylib` (windows-sys 0.59, tungstenite 0.24) and HTTPS goes through Windows' own WinHTTP, because the
@@ -105,6 +124,6 @@ GNU toolchain's `dlltool` ships without an assembler.
 
 The code: `app.rs` is the whole app (panes, setup, keys, what is said) and returns `effect::Effect`s
 that `main.rs` carries out; `settings.rs` is the settings table; `list.rs` and `input.rs` are the
-virtual list and text field; `installer.rs` downloads Soloist; `platform.rs` is the window and keyboard;
+virtual list and text field; `installer.rs` downloads Soloist; `updater.rs` updates Accessify; `platform.rs` is the window and keyboard;
 `strings.rs` holds the texts the app speaks. Settings are kept in `%APPDATA%\accessify\config.json`
 by the app itself.

@@ -89,6 +89,14 @@ pub enum Effect {
 	},
 	OpenUrl(String),
 	SetClipboard(String),
+	/// Ask GitHub for a newer Accessify; the answer comes back as `Event::UpdateChecked`.
+	CheckForUpdate {
+		manual: bool,
+	},
+	/// Download and put in place a newer Accessify; the answer comes back as `Event::Updated`.
+	InstallUpdate(Box<crate::updater::Release>),
+	/// Start the program at this path and close this one.
+	Relaunch(std::path::PathBuf),
 }
 
 /// Collects effects while a key or event is handled.

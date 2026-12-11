@@ -41,6 +41,8 @@ pub enum Id {
 	WrapLists,
 	TypingEcho,
 	SearchLimit,
+	CheckUpdates,
+	UpdateApp,
 	DeviceName,
 	OutputDevice,
 	CacheSize,
@@ -127,8 +129,14 @@ pub const ECHO_MODES: [&str; 4] = ["characters", "words", "both", "off"];
 	clippy::too_many_lines,
 	reason = "the whole table of settings, read best in one place"
 )]
-/// `soloist` is the running build's version and days left, in words.
-pub fn tabs(config: &Config, signed_in: bool, soloist: &str) -> Vec<(&'static str, Vec<Setting>)> {
+/// `soloist` is the running build's version and days left, in words; `update`, a newer Accessify's
+/// version, when one is known.
+pub fn tabs(
+	config: &Config,
+	signed_in: bool,
+	soloist: &str,
+	update: Option<&str>,
+) -> Vec<(&'static str, Vec<Setting>)> {
 	let volume_names = INITIAL_VOLUMES
 		.iter()
 		.map(|v| v.map_or_else(|| s::SYSTEM_VOLUME.to_owned(), s::percent))
@@ -251,6 +259,16 @@ pub fn tabs(config: &Config, signed_in: bool, soloist: &str) -> Vec<(&'static st
 						unit: s::UNIT_RESULTS,
 					},
 				),
+				Setting::new(
+					Id::CheckUpdates,
+					s::CHECK_UPDATES,
+					Ctl::Check(config.check_for_updates),
+				),
+				Setting::new(
+					Id::UpdateApp,
+					&update.map_or_else(|| s::check_updates_now(crate::updater::VERSION), s::update_to),
+					Ctl::Button,
+				),
 			],
 		),
 		(
@@ -335,6 +353,7 @@ pub fn change(config: &mut Config, id: Id, act: Act) -> Applied {
 	match id {
 		Id::AnnounceTracks => set(toggle(config.announce_tracks), |v| config.announce_tracks = v),
 		Id::UiSounds => set(toggle(config.ui_sounds), |v| config.ui_sounds = v),
+		Id::CheckUpdates => set(toggle(config.check_for_updates), |v| config.check_for_updates = v),
 		Id::WrapLists => set(toggle(config.wrap_lists), |v| config.wrap_lists = v),
 		Id::VerboseLog => restart(set(toggle(config.verbose_log), |v| config.verbose_log = v)),
 		Id::VolumeStep => set(slide(i64::from(config.volume_step), 1, 25, 1), |v| {
@@ -423,7 +442,7 @@ mod tests {
 			api_key: "secret".into(),
 			..Config::default()
 		};
-		let tabs = tabs(&config, false, "Soloist");
+		let tabs = tabs(&config, false, "Soloist", None);
 		assert_eq!(
 			tabs.iter().map(|t| t.0).collect::<Vec<_>>(),
 			["Playback", "Interface", "Soloist", "Account"]
@@ -456,7 +475,7 @@ mod tests {
 		assert_eq!(find(&tabs, Id::Account).words(), "Not signed in to Spotify");
 		assert!(tabs[3].1.iter().all(|s| s.id != Id::SignOut));
 		assert!(
-			self::tabs(&config, true, "Soloist")[3]
+			self::tabs(&config, true, "Soloist", Some("9.0.0"))[3]
 				.1
 				.iter()
 				.any(|s| s.id == Id::SignOut)

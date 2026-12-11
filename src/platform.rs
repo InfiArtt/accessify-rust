@@ -115,6 +115,12 @@ impl Window {
 		unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
 	}
 
+	/// Close the window, as the user would: the loop gets `WinEvent::Quit`.
+	pub fn close(&self) {
+		// SAFETY: posts a message to this thread's own window.
+		unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) };
+	}
+
 	/// Run until `handle` returns false or the window is gone. `handle` gets every event.
 	pub fn run(&self, mut handle: impl FnMut(WinEvent) -> bool) {
 		// SAFETY: the standard message loop of this thread's window.

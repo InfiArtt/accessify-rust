@@ -892,8 +892,8 @@ fn soloist_log_tells_the_build_and_a_rejected_key() {
 			.any(|s| s.words() == "Soloist 2.0.0.23, expires in 89 days")
 	);
 	assert!(
-		said(&app.handle(log(LogNote::ExpiresIn(3))))
-			.starts_with("This Soloist build stops working in 3 days.")
+		said(&app.handle(log(LogNote::ExpiresIn(5))))
+			.starts_with("This Soloist build stops working in 5 days.")
 	);
 	// Spotify refuses the key: the app says so and opens the setup on the key step.
 	let effects = app.handle(log(LogNote::LoginFailed("make sure the API key is valid".into())));
@@ -913,4 +913,118 @@ fn soloist_log_tells_the_build_and_a_rejected_key() {
 	press(&mut app, "escape");
 	let effects = app.handle(log(LogNote::LoginFailed("network down".into())));
 	assert!(said(&effects).starts_with("Soloist could not log in to Spotify: network down"));
+}
+
+fn status_event(status: &str) -> Event {
+	Event::Soloist(Report::Event(Box::new(SoloistEvent::PlaybackChanged {
+		status: status.into(),
+	})))
+}
+
+#[test]
+fn soloist_is_updated_three_days_before_it_expires_once_nothing_plays() {
+	use crate::soloist::LogNote;
+	let mut app = app();
+	app.handle(Event::Started(Ok(true)));
+	app.handle(status_event("playing"));
+	// A song plays: the update waits rather than cut it off.
+	let effects = app.handle(log(LogNote::ExpiresIn(3)));
+	assert!(!effects.contains(&Effect::InstallSoloist));
+	let effects = app.handle(status_event("paused"));
+	assert!(effects.contains(&Effect::InstallSoloist));
+	assert!(
+		said(&effects)
+			.ends_with("This Soloist build stops working in 3 days, so Accessify is fetching the new one.")
+	);
+	// Once a run: a new build that still expires soon is not fetched again and again.
+	app.handle(Event::Installed(Ok("C:\\soloist.exe".into())));
+	app.handle(Event::Started(Ok(true)));
+	let effects = app.handle(log(LogNote::ExpiresIn(2)));
+	assert!(!effects.contains(&Effect::InstallSoloist));
+	assert!(said(&effects).starts_with("This Soloist build stops working in 2 days."));
+}
+
+fn release(version: &str) -> crate::updater::Release {
+	crate::updater::Release {
+		version: version.into(),
+		notes: "## Version 9.0.0\n* Faster.".into(),
+		url: "https://example.invalid/a.zip".into(),
+		sha256: None,
+	}
+}
+
+#[test]
+fn a_newer_accessify_is_offered_and_installed() {
+	let mut app = app();
+	assert!(app.start().contains(&Effect::CheckForUpdate { manual: false }));
+	let effects = app.handle(Event::UpdateChecked {
+		result: Ok(Some(release("9.0.0"))),
+		manual: false,
+	});
+	assert!(said(&effects).starts_with(&format!(
+		"Accessify 9.0.0 is available. You have {}. Update now",
+		crate::updater::VERSION
+	)));
+	press(&mut app, "down");
+	assert_eq!(said(&press(&mut app, "return")), "Version 9.0.0. Faster.");
+	press(&mut app, "up");
+	let effects = press(&mut app, "return");
+	assert!(effects.contains(&Effect::InstallUpdate(Box::new(release("9.0.0")))));
+	assert_eq!(said(&effects), "Downloading Accessify 9.0.0");
+	assert!(app.menu.is_none());
+	let program = std::path::PathBuf::from("C:\\app\\accessify.exe");
+	let effects = app.handle(Event::Updated(Ok(program.clone())));
+	assert!(effects.contains(&Effect::Relaunch(program)));
+	assert!(said(&effects).starts_with(s::UPDATED));
+	assert!(said(&app.handle(Event::Updated(Err("disk full".into())))).ends_with("disk full"));
+}
+
+#[test]
+fn updates_are_checked_from_the_settings() {
+	let mut app = app();
+	let tabs = app.settings_tabs();
+	let button = tabs[1].1.iter().find(|s| s.id == Id::UpdateApp).unwrap();
+	assert_eq!(
+		button.words(),
+		format!(
+			"Check for updates now, you have Accessify {}, button",
+			crate::updater::VERSION
+		)
+	);
+	app.update_app();
+	assert!(app.take().contains(&Effect::CheckForUpdate { manual: true }));
+	let effects = app.handle(Event::UpdateChecked {
+		result: Ok(None),
+		manual: true,
+	});
+	assert!(said(&effects).ends_with("is the latest version."));
+	let effects = app.handle(Event::UpdateChecked {
+		result: Err("offline".into()),
+		manual: true,
+	});
+	assert_eq!(said(&effects), "Could not check for updates: offline");
+	// Checks at start that fail stay quiet.
+	let effects = app.handle(Event::UpdateChecked {
+		result: Err("offline".into()),
+		manual: false,
+	});
+	assert_eq!(spoken(&effects), Vec::<String>::new());
+	// An update found while the settings are open is said, and the button installs it.
+	press(&mut app, "ctrl+p");
+	let effects = app.handle(Event::UpdateChecked {
+		result: Ok(Some(release("9.0.0"))),
+		manual: false,
+	});
+	assert!(said(&effects).starts_with("Accessify 9.0.0 is available."));
+	assert!(app.settings.is_some());
+	let tabs = app.settings_tabs();
+	assert!(tabs[1].1.iter().any(|s| s.label == "Update to Accessify 9.0.0"));
+	app.update_app();
+	assert!(
+		app.take()
+			.contains(&Effect::InstallUpdate(Box::new(release("9.0.0"))))
+	);
+	// Pressing again while it downloads does nothing more.
+	app.update_app();
+	assert_eq!(app.take(), Vec::new());
 }

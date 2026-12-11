@@ -24,6 +24,7 @@ mod soloist;
 mod sounds;
 mod speech;
 mod strings;
+mod updater;
 mod webapi;
 
 use app::{App, Event};
@@ -276,6 +277,32 @@ impl World {
 						self.speech.say(s::CLIPBOARD_ERROR, true);
 					}
 				}
+				Effect::CheckForUpdate { manual } => {
+					let poster = self.poster.clone();
+					std::thread::spawn(move || {
+						poster.post(Event::UpdateChecked {
+							result: updater::check(),
+							manual,
+						});
+					});
+				}
+				Effect::InstallUpdate(release) => {
+					let poster = self.poster.clone();
+					std::thread::spawn(move || {
+						let result = updater::install_dir().and_then(|dir| updater::install(&release, &dir));
+						poster.post(Event::Updated(result));
+					});
+				}
+				Effect::Relaunch(program) => {
+					self.stop_soloist();
+					match std::process::Command::new(&program).spawn() {
+						Ok(_) => window.close(),
+						Err(e) => {
+							self.speech.say(&s::update_failed(&e.to_string()), false);
+							self.start_soloist();
+						}
+					}
+				}
 			}
 		}
 	}
@@ -315,6 +342,10 @@ fn load_config() -> (Config, Option<String>) {
 }
 
 fn main() {
+	// What the last update left behind.
+	if let Ok(dir) = updater::install_dir() {
+		std::thread::spawn(move || updater::clean_up(&dir));
+	}
 	let (config, notice) = load_config();
 	let Some(window) = Window::create(s::WELCOME) else {
 		return;

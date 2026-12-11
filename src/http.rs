@@ -133,7 +133,7 @@ fn exchange(
 	// handle is closed by its guard, the request before the connection before the session.
 	unsafe {
 		let session = Handle::new(WinHttpOpen(
-			wide("Accessify/0.1").as_ptr(),
+			wide(&format!("Accessify/{}", crate::updater::VERSION)).as_ptr(),
 			WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
 			std::ptr::null(),
 			std::ptr::null(),

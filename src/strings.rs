@@ -171,16 +171,63 @@ pub fn soloist_build(version: Option<&str>, days_left: Option<u32>) -> String {
 	}
 }
 
-pub fn expires_soon(days: u32) -> String {
-	let when = if days == 1 {
+fn days(count: u32) -> String {
+	if count == 1 {
 		"1 day".to_owned()
 	} else {
-		format!("{days} days")
-	};
+		format!("{count} days")
+	}
+}
+
+pub fn expires_soon(count: u32) -> String {
 	format!(
-		"This Soloist build stops working in {when}. Accessify fetches a new one when it does, or choose \
-	Update Soloist now in Settings."
+		"This Soloist build stops working in {}. Accessify fetches the new one 3 days before.",
+		days(count)
 	)
+}
+
+pub fn soloist_auto_update(count: u32) -> String {
+	format!(
+		"This Soloist build stops working in {}, so Accessify is fetching the new one.",
+		days(count)
+	)
+}
+
+// --- Accessify's own updates --------------------------------------------------------------
+pub const CHECK_UPDATES: &str = "Check for updates when Accessify starts";
+pub const UPDATE_NOW: &str = "Update now";
+pub const WHATS_NEW: &str = "What's new";
+pub const LATER: &str = "Later";
+pub const NO_NOTES: &str = "The release says nothing about what changed.";
+pub const CHECKING_UPDATES: &str = "Checking for updates";
+pub const UPDATED: &str = "Accessify is updated. It starts again now.";
+
+pub fn check_updates_now(version: &str) -> String {
+	format!("Check for updates now, you have Accessify {version}")
+}
+
+pub fn update_to(version: &str) -> String {
+	format!("Update to Accessify {version}")
+}
+
+pub fn update_available(version: &str, current: &str) -> String {
+	format!("Accessify {version} is available. You have {current}.")
+}
+
+pub fn up_to_date(version: &str) -> String {
+	format!("Accessify {version} is the latest version.")
+}
+
+pub fn updating(version: &str) -> String {
+	format!("Downloading Accessify {version}")
+}
+
+pub fn update_failed(reason: &str) -> String {
+	format!("Accessify could not be updated: {reason}")
+}
+
+pub fn check_failed(reason: &str) -> String {
+	format!("Could not check for updates: {reason}")
 }
 pub const SIGN_IN_AGAIN: &str = "Sign in again";
 pub const SIGN_OUT: &str = "Sign out";
