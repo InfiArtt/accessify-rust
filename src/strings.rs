@@ -397,6 +397,31 @@ pub fn quality(codec: Option<&str>, bitrate: Option<u32>, sample_rate: Option<u3
 	parts.join(", ")
 }
 
+pub const STALLED: &str = "Buffering: the sound waits for data from Spotify";
+
+/// The rest of the audio quality: loudness, the output device's format, and stops to buffer.
+pub fn quality_more(loudness: Option<f64>, device: Option<(u32, u32)>, stalls: u32) -> String {
+	let mut parts = Vec::new();
+	if let Some(db) = loudness {
+		parts.push(format!("loudness {db:.1} dB"));
+	}
+	if let Some((hertz, bits)) = device {
+		let khz = f64::from(hertz) / 1000.0;
+		let rate = if hertz % 1000 == 0 {
+			format!("{khz:.0}")
+		} else {
+			format!("{khz:.1}")
+		};
+		parts.push(format!("Windows plays it at {rate} kHz, {bits}-bit"));
+	}
+	match stalls {
+		0 => {}
+		1 => parts.push("stopped once to buffer".into()),
+		count => parts.push(format!("stopped {count} times to buffer")),
+	}
+	parts.join("; ")
+}
+
 pub fn output_changed(name: &str) -> String {
 	format!("Soloist now plays on {name}. It restarts, and the song goes on where it was.")
 }

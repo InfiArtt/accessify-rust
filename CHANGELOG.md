@@ -4,6 +4,20 @@ Each version gets a `## Version <version>` section; pushing a new version in `Ca
 publishes it as a GitHub release with that section as its notes. Changes not released yet go under
 `## Unreleased`.
 
+## Version 0.2.1
+
+* Audio quality says more: each song's loudness, and the format Windows runs the output device at
+  ("Windows plays it at 48 kHz, 16-bit"), so you know whether a lossless song reaches the speakers as
+  it is. The bitrate is the song's own average now, not the codec's stated figure.
+* When the sound stops in the middle of a song to wait for data, Accessify says "Buffering", and Audio
+  quality counts how often it happened during the song.
+
+Bug fixes:
+
+* Audio quality stayed at "Soloist says it when the next song starts" and never said the quality.
+  With Soloist's detailed log on, Accessify could not read the log at all, so it also missed a refused
+  API key, Soloist's version and the days its build has left.
+
 ## Version 0.2.0
 
 * The library is tidier: your playlists are under Playlists, as your albums are under Albums, instead of

@@ -1062,15 +1062,40 @@ fn the_audio_quality_comes_from_soloists_log() {
 		said(&press(&mut app, "return")),
 		format!("{}: {}", s::QUALITY, s::QUALITY_WAITING)
 	);
+	app.handle(log(LogNote::Loudness(-8.193)));
+	app.handle(log(LogNote::AverageBitrate(896_320)));
 	app.handle(log(LogNote::Codec("flac".into())));
-	app.handle(log(LogNote::Bitrate(1_411_200)));
+	app.handle(log(LogNote::Bitrate(700_000)));
 	app.handle(log(LogNote::SampleRate(44_100)));
 	assert_eq!(
 		said(&press(&mut app, "return")),
-		"Audio quality: FLAC, 1,412 kbps, 44.1 kHz"
+		"Audio quality: FLAC, 897 kbps, 44.1 kHz; loudness -8.2 dB"
+	);
+	app.handle(log(LogNote::DeviceFormat {
+		hertz: 48_000,
+		bits: 16,
+	}));
+	// Buffering as the sound opens is the usual start, not a stop.
+	assert_eq!(
+		spoken(&app.handle(log(LogNote::Buffering(true)))),
+		Vec::<String>::new()
+	);
+	app.handle(log(LogNote::Buffering(false)));
+	assert_eq!(
+		said(&press(&mut app, "return")),
+		"Audio quality: FLAC, 897 kbps, 44.1 kHz; loudness -8.2 dB; Windows plays it at 48 kHz, 16-bit"
+	);
+	// A song read ahead doesn't change what plays now; the next song's sound does.
+	app.handle(log(LogNote::AverageBitrate(320_000)));
+	assert!(said(&press(&mut app, "return")).contains("897 kbps"));
+	app.handle(log(LogNote::Codec("vorbis".into())));
+	app.handle(log(LogNote::Bitrate(1_411_200)));
+	assert_eq!(
+		said(&press(&mut app, "return")),
+		"Audio quality: VORBIS, 320 kbps, 44.1 kHz; Windows plays it at 48 kHz, 16-bit"
 	);
 	app.handle(log(LogNote::SampleRate(48_000)));
-	assert!(said(&press(&mut app, "return")).ends_with("48 kHz"));
+	assert!(said(&press(&mut app, "return")).contains("320 kbps, 48 kHz;"));
 }
 
 #[test]
@@ -1114,4 +1139,28 @@ fn media_keys_work_whatever_is_open() {
 		"Media keys control Accessify from any window, check box, checked"
 	);
 	assert!(press(&mut app, "space").contains(&Effect::MediaKeys(false)));
+}
+
+#[test]
+fn a_stop_to_buffer_mid_song_is_said_and_counted() {
+	use crate::soloist::LogNote;
+	let clock = std::rc::Rc::new(std::cell::Cell::new(0.0));
+	let time = std::rc::Rc::clone(&clock);
+	let mut app = App::new(
+		Config::default(),
+		true,
+		Box::new(|| None),
+		Box::new(move || time.get()),
+	);
+	app.start();
+	app.handle(log(LogNote::Codec("flac".into())));
+	clock.set(60_000.0);
+	assert_eq!(said(&app.handle(log(LogNote::Buffering(true)))), s::STALLED);
+	app.handle(log(LogNote::Buffering(false)));
+	assert!(app.quality_words().ends_with("stopped once to buffer"));
+	app.handle(log(LogNote::Buffering(true)));
+	assert!(app.quality_words().ends_with("stopped 2 times to buffer"));
+	// A new song starts counting again.
+	app.handle(log(LogNote::Codec("flac".into())));
+	assert_eq!(app.quality_words(), "FLAC");
 }

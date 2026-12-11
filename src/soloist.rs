@@ -385,7 +385,7 @@ fn spawn(config: &Config, mode: Mode) -> Result<Child, StartError> {
 }
 
 /// What Soloist's log tells that its WebSocket doesn't.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LogNote {
 	/// The build's version, "2.0.0.23".
 	Version(String),
@@ -395,17 +395,88 @@ pub enum LogNote {
 	LoginFailed(String),
 	/// What Soloist streams, written when it opens the sound for a song: "flac", "vorbis"...
 	Codec(String),
-	/// Bits per second.
+	/// Bits per second, as the codec states it (FLAC states 700000 whatever the song).
 	Bitrate(u32),
+	/// Bits per second the song's file averages, written just before Soloist opens the sound for it.
+	AverageBitrate(u32),
 	/// Hertz.
 	SampleRate(u32),
+	/// The song's loudness in dB, written just before Soloist opens the sound for it.
+	Loudness(f64),
+	/// The format Windows runs the output device at: hertz and bits per sample.
+	DeviceFormat { hertz: u32, bits: u32 },
+	/// The sound ran dry and waits for data (`true`), or has enough again (`false`).
+	Buffering(bool),
+}
+
+/// Reads Soloist's log line by line, keeping what a block of several lines needs.
+#[derive(Debug, Default)]
+pub struct LogReader {
+	/// Inside the block that describes the output device's format.
+	in_device_format: bool,
+	device_hertz: Option<u32>,
+}
+
+impl LogReader {
+	/// What `line` says, if it is one of the lines the app cares about.
+	pub fn read(&mut self, line: &str) -> Option<LogNote> {
+		// The lines of a block start with spaces; every other line starts with the time.
+		if line.starts_with(char::is_whitespace) {
+			if !self.in_device_format {
+				return None;
+			}
+			let (name, value) = line.trim().split_once(": ")?;
+			let value: u32 = value.trim().parse().ok()?;
+			match name {
+				"nSamplesPerSec" => self.device_hertz = Some(value),
+				"wBitsPerSample" => {
+					self.in_device_format = false;
+					return Some(LogNote::DeviceFormat {
+						hertz: self.device_hertz.take()?,
+						bits: value,
+					});
+				}
+				_ => {}
+			}
+			return None;
+		}
+		self.in_device_format = log_message(line).trim() == "Audio engine device format:";
+		self.device_hertz = None;
+		log_note(line)
+	}
 }
 
 /// What a line of Soloist's log says, if it is one of the lines the app cares about.
 ///
 /// Lines look like `2026-12-12 01:53:48.675: client expires in 89 days`.
 pub fn log_note(line: &str) -> Option<LogNote> {
-	let text = line.split_once(": ").map_or(line, |(_, rest)| rest).trim();
+	let text = log_message(line).trim();
+	if let Some(rest) = text.strip_prefix("FileStreamer file average bitrate: ") {
+		// Files read ahead for later songs say 0.
+		return rest
+			.trim()
+			.parse()
+			.ok()
+			.filter(|b| *b > 0)
+			.map(LogNote::AverageBitrate);
+	}
+	if let Some(rest) = text.strip_prefix("Create GainCalculator with loudness: ") {
+		return rest
+			.split("dB")
+			.next()?
+			.trim()
+			.parse()
+			.ok()
+			.map(LogNote::Loudness);
+	}
+	if text.starts_with("Audio@") {
+		if text.ends_with(" is not buffering") {
+			return Some(LogNote::Buffering(false));
+		}
+		if text.ends_with(" is buffering") {
+			return Some(LogNote::Buffering(true));
+		}
+	}
 	if let Some(reason) = text.strip_prefix("login failed:") {
 		return Some(LogNote::LoginFailed(reason.trim().to_owned()));
 	}
@@ -443,6 +514,20 @@ pub fn log_note(line: &str) -> Option<LogNote> {
 		.then(|| LogNote::Version(version.to_owned()))
 }
 
+/// A log line without its time and source.
+///
+/// Soloist writes `2026-12-12 01:53:48.675: text`, or with `--verbose`
+/// `20:29:47.341 I [/f:128                          ] text`.
+fn log_message(line: &str) -> &str {
+	let bytes = line.as_bytes();
+	let verbose =
+		bytes.len() > 15 && bytes[2] == b':' && bytes[5] == b':' && bytes[8] == b'.' && bytes[12] == b' ';
+	if verbose && let Some(end) = line.find("] ") {
+		return &line[end + 2..];
+	}
+	line.split_once(": ").map_or(line, |(_, rest)| rest)
+}
+
 /// Follow Soloist's log in a thread of its own while `alive` says so, calling `note` for each line
 /// [`log_note`] understands.
 pub fn watch_log<A, N>(config: &Config, alive: A, note: N)
@@ -455,6 +540,7 @@ where
 	std::thread::spawn(move || {
 		let mut offset = 0;
 		let mut pending = Vec::new();
+		let mut reader = LogReader::default();
 		while alive() {
 			if let Ok(mut file) = std::fs::File::open(&path) {
 				// A new Soloist starts a new log.
@@ -470,7 +556,8 @@ where
 				// Only whole lines; a line still being written is read next time.
 				while let Some(end) = pending.iter().position(|b| *b == b'\n') {
 					let line: Vec<u8> = pending.drain(..=end).collect();
-					if let Some(found) = log_note(&String::from_utf8_lossy(&line)) {
+					let text = String::from_utf8_lossy(&line);
+					if let Some(found) = reader.read(text.trim_end_matches(['\r', '\n'])) {
 						note(found);
 					}
 				}
@@ -843,6 +930,73 @@ mod tests {
 		assert_eq!(
 			log_note("1:     codec: flac"),
 			Some(LogNote::Codec("flac".into()))
+		);
+		// With --verbose every line starts with the time, a level and the source.
+		let verbose = |text: &str| format!("20:29:50.533 I [/f:347                          ] {text}");
+		assert_eq!(
+			log_note(&verbose("    codec: flac")),
+			Some(LogNote::Codec("flac".into()))
+		);
+		assert_eq!(
+			log_note(&verbose("client expires in 89 days")),
+			Some(LogNote::ExpiresIn(89))
+		);
+		assert_eq!(
+			log_note(&verbose("soloist 2.0.0.23 build 1796990543 (20261211)")),
+			Some(LogNote::Version("2.0.0.23".into()))
+		);
+		assert_eq!(
+			log_note(&verbose("login failed: make sure the API key is valid")),
+			Some(LogNote::LoginFailed("make sure the API key is valid".into()))
+		);
+		assert_eq!(
+			log_note(&verbose("FileStreamer file average bitrate: 896320")),
+			Some(LogNote::AverageBitrate(896_320))
+		);
+		assert_eq!(log_note(&verbose("    sample format: 32-bit-float-pcm")), None);
+		assert_eq!(log_note(&verbose("FileStreamer file average bitrate: 0")), None);
+		assert_eq!(
+			log_note(&verbose(
+				"Create GainCalculator with loudness: -8.193059dB, true peak: -8.193059dB, is_speech: false"
+			)),
+			Some(LogNote::Loudness(-8.193_059))
+		);
+		assert_eq!(
+			log_note(&verbose("Audio@000001795040B640 is buffering")),
+			Some(LogNote::Buffering(true))
+		);
+		assert_eq!(
+			log_note(&verbose("Audio@000001795040B640 is not buffering")),
+			Some(LogNote::Buffering(false))
+		);
+	}
+
+	#[test]
+	fn the_output_device_format_is_read_from_its_block() {
+		let mut reader = LogReader::default();
+		let lines = [
+			"20:29:50.585 I [/f:315   ] Audio engine mix format:",
+			"      WAVEFORMATEXTENSIBLE {",
+			"          nSamplesPerSec: 48000",
+			"          wBitsPerSample: 32",
+			"20:29:50.585 I [/f:315   ] Audio engine device format:",
+			"      WAVEFORMATEXTENSIBLE {",
+			"        Format (",
+			"          nChannels: 2",
+			"          nSamplesPerSec: 48000",
+			"          wBitsPerSample: 16",
+			"           wValidBitsPerSample / wSamplesPerBlock / wReserved: 16",
+			"20:29:50.590 I [/f:315   ] Selected format for audio playback:",
+			"          nSamplesPerSec: 44100",
+			"          wBitsPerSample: 32",
+		];
+		let notes: Vec<LogNote> = lines.iter().filter_map(|line| reader.read(line)).collect();
+		assert_eq!(
+			notes,
+			[LogNote::DeviceFormat {
+				hertz: 48_000,
+				bits: 16
+			}]
 		);
 		assert_eq!(
 			log_note("1:     bitrate: 1411200 bits/s"),

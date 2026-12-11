@@ -305,6 +305,17 @@ pub struct App {
 	codec: Option<String>,
 	bitrate: Option<u32>,
 	sample_rate: Option<u32>,
+	/// The song's average bitrate, and the last one written (perhaps for a song read ahead).
+	average_bitrate: Option<u32>,
+	next_average: Option<u32>,
+	/// The song's loudness, and the last one written.
+	loudness: Option<f64>,
+	next_loudness: Option<f64>,
+	/// The output device's format in Windows: hertz and bits.
+	device_format: Option<(u32, u32)>,
+	/// When the sound opened for the song (to tell its first buffering from a stop), and the stops since.
+	sound_opened_ms: f64,
+	stalls: u32,
 	/// The build expires soon: fetch the new one once nothing plays. Done at most once a run.
 	soloist_update_due: bool,
 	soloist_auto_updated: bool,
@@ -356,6 +367,13 @@ impl App {
 			codec: None,
 			bitrate: None,
 			sample_rate: None,
+			average_bitrate: None,
+			next_average: None,
+			loudness: None,
+			next_loudness: None,
+			device_format: None,
+			sound_opened_ms: 0.0,
+			stalls: 0,
 			soloist_update_due: false,
 			soloist_auto_updated: false,
 			update: None,
@@ -1292,7 +1310,26 @@ impl App {
 		use crate::soloist::LogNote;
 		match note {
 			LogNote::Version(version) => self.soloist_version = Some(version),
-			LogNote::Codec(codec) => self.codec = Some(codec),
+			// The average comes just before the sound opens for the song; files read ahead for the
+			// next song write theirs too, so it counts only once the sound opens.
+			LogNote::AverageBitrate(bits) => self.next_average = Some(bits),
+			LogNote::Loudness(db) => self.next_loudness = Some(db),
+			LogNote::Codec(codec) => {
+				self.codec = Some(codec);
+				self.average_bitrate = self.next_average.take();
+				self.loudness = self.next_loudness.take();
+				self.sound_opened_ms = (self.now)();
+				self.stalls = 0;
+			}
+			LogNote::DeviceFormat { hertz, bits } => self.device_format = Some((hertz, bits)),
+			LogNote::Buffering(true) => {
+				// Every song buffers as its sound opens; later, the sound stopped for data.
+				if (self.now)() - self.sound_opened_ms > STARTUP_BUFFERING_MS {
+					self.stalls += 1;
+					self.out.say(s::STALLED);
+				}
+			}
+			LogNote::Buffering(false) => {}
 			LogNote::Bitrate(bits) => self.bitrate = Some(bits),
 			LogNote::SampleRate(hertz) => self.sample_rate = Some(hertz),
 			LogNote::ExpiresIn(days) => {
@@ -1343,8 +1380,12 @@ impl App {
 
 	/// What Soloist streams, or why it isn't known.
 	fn quality_words(&self) -> String {
-		let known = s::quality(self.codec.as_deref(), self.bitrate, self.sample_rate);
-		if !known.is_empty() {
+		let bitrate = self.average_bitrate.or(self.bitrate);
+		let known = s::quality(self.codec.as_deref(), bitrate, self.sample_rate);
+		let more = s::quality_more(self.loudness, self.device_format, self.stalls);
+		if !known.is_empty() && !more.is_empty() {
+			format!("{known}; {more}")
+		} else if !known.is_empty() {
 			known
 		} else if self.config.verbose_log {
 			s::QUALITY_WAITING.into()
@@ -2132,6 +2173,8 @@ impl App {
 
 /// From how many days before a Soloist build stops working the app says so.
 const EXPIRY_WARNING_DAYS: u32 = 7;
+/// How long after a song's sound opens its buffering is the usual start, not a stop for data.
+const STARTUP_BUFFERING_MS: f64 = 3000.0;
 /// How many days before a Soloist build stops working the app fetches the new one by itself.
 const SOLOIST_UPDATE_DAYS: u32 = 3;
 

@@ -90,7 +90,9 @@ unless a starting volume is chosen in Settings, Playback tab.
 
 ## Audio quality
 
-Audio quality in the now playing bar says what Soloist streams: codec, bitrate and sample rate. Soloist
+Audio quality in the now playing bar says what Soloist streams: codec, the song's average bitrate,
+sample rate and loudness, and the format Windows runs the output device at. When the sound stops in
+the middle of a song to wait for data, Accessify says "Buffering" and counts it. Soloist
 writes them in its log only when its detailed log is on; Enter on Audio quality turns that on. The
 quality itself is chosen in the Spotify app on the phone (Settings, Audio quality, Spotify Connect).
 
