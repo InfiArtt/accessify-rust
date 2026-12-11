@@ -112,7 +112,15 @@ impl Playback {
 				self.upcoming = upcoming;
 				Change::Queue
 			}
-			Event::Error { message } => Change::Refused(message),
+			Event::Error { message } => {
+				// Soloist's own words for this ("command requires authentication") don't say what to do.
+				if message.to_lowercase().contains("authenticat") {
+					self.logged_in = false;
+					Change::Refused(self.device_text())
+				} else {
+					Change::Refused(message)
+				}
+			}
 			Event::ContextChanged { context } => {
 				self.context = context;
 				Change::Status

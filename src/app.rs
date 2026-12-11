@@ -1850,33 +1850,44 @@ impl App {
 					self.soloist_note = Some(s::not_connected(&reason));
 				}
 			}
-			Report::Event(event) => match self.playback.apply(*event) {
-				Change::Track => {
-					let title = self.playback.title();
-					if self.config.announce_tracks
-						&& let Some(title) = &title
-					{
-						self.out.say(title.clone());
-					}
-					let window = title.map_or_else(|| s::WELCOME.into(), |t| format!("{t} - {}", s::WELCOME));
-					self.out.push(Effect::Title(window));
+			Report::Event(event) => {
+				let was_logged_in = self.playback.logged_in;
+				self.soloist_event(*event);
+				if !was_logged_in && self.playback.logged_in {
+					self.soloist(command("get_state", &[]));
+					self.soloist(command("get_queue", &[("limit", json!(0))]));
 				}
-				Change::Device(text) => {
-					let setup_open = self.menu.as_ref().is_some_and(|m| m.is_setup);
-					self.refresh_setup();
-					if setup_open && self.setup_complete() {
-						self.out.sound(Sound::Loaded);
-						self.out.say(format!("{text}. {}", s::SETUP_DONE));
-					} else {
-						self.out.say(text);
-					}
-				}
-				Change::Refused(text) => self.out.say(text),
-				Change::Queue => self.refresh_queue(),
-				Change::Status | Change::Volume | Change::Options | Change::Nothing => {}
-			},
+			}
 		}
 		self.go_on_playing();
+	}
+
+	fn soloist_event(&mut self, event: crate::soloist::Event) {
+		match self.playback.apply(event) {
+			Change::Track => {
+				let title = self.playback.title();
+				if self.config.announce_tracks
+					&& let Some(title) = &title
+				{
+					self.out.say(title.clone());
+				}
+				let window = title.map_or_else(|| s::WELCOME.into(), |t| format!("{t} - {}", s::WELCOME));
+				self.out.push(Effect::Title(window));
+			}
+			Change::Device(text) => {
+				let setup_open = self.menu.as_ref().is_some_and(|m| m.is_setup);
+				self.refresh_setup();
+				if setup_open && self.setup_complete() {
+					self.out.sound(Sound::Loaded);
+					self.out.say(format!("{text}. {}", s::SETUP_DONE));
+				} else {
+					self.out.say(text);
+				}
+			}
+			Change::Refused(text) => self.out.say(text),
+			Change::Queue => self.refresh_queue(),
+			Change::Status | Change::Volume | Change::Options | Change::Nothing => {}
+		}
 	}
 }
 

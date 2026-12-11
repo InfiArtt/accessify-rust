@@ -486,14 +486,11 @@ fn run<R: Fn(Report)>(address: SocketAddr, commands: &Receiver<String>, report: 
 		.set_read_timeout(Some(POLL))
 		.map_err(|e| e.to_string())?;
 	report(Report::Connected);
-	for first in [
-		command("get_state", &[]),
-		command("get_queue", &[("limit", json!(0))]),
-	] {
-		socket
-			.send(tungstenite::Message::text(first))
-			.map_err(|e| e.to_string())?;
-	}
+	// Only the sign-in state: Soloist refuses everything else until it is logged in to Spotify.
+	// The app asks for the rest once it is.
+	socket
+		.send(tungstenite::Message::text(command("get_auth_state", &[])))
+		.map_err(|e| e.to_string())?;
 	loop {
 		loop {
 			match commands.try_recv() {
@@ -746,7 +743,7 @@ mod tests {
 				))
 				.unwrap();
 			let mut asked = Vec::new();
-			while asked.len() < 3 {
+			while asked.len() < 2 {
 				if let tungstenite::Message::Text(text) = socket.read().unwrap() {
 					let v: Value = serde_json::from_str(text.as_str()).unwrap();
 					asked.push(v["command"].as_str().unwrap().to_owned());
@@ -766,6 +763,6 @@ mod tests {
 				device_name: String::new()
 			}))
 		);
-		assert_eq!(server.join().unwrap(), ["get_state", "get_queue", "pause"]);
+		assert_eq!(server.join().unwrap(), ["get_auth_state", "pause"]);
 	}
 }

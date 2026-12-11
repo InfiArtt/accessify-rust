@@ -820,6 +820,29 @@ fn soloist_events_are_announced() {
 }
 
 #[test]
+fn soloist_not_logged_in_says_how_to_connect_and_state_follows_login() {
+	let mut app = app();
+	app.handle(Event::Soloist(Report::Connected));
+	let effects = app.handle(Event::Soloist(Report::Event(Box::new(SoloistEvent::Error {
+		message: "command requires authentication".into(),
+	}))));
+	assert!(said(&effects).starts_with("Soloist is not connected to a Spotify account yet."));
+	let auth = |logged_in| {
+		Event::Soloist(Report::Event(Box::new(SoloistEvent::AuthState {
+			logged_in,
+			is_active: false,
+			device_name: "Room".into(),
+		})))
+	};
+	assert_eq!(soloist_commands(&app.handle(auth(false))), Vec::<String>::new());
+	assert_eq!(
+		soloist_commands(&app.handle(auth(true))),
+		["get_state", "get_queue"]
+	);
+	assert_eq!(soloist_commands(&app.handle(auth(true))), Vec::<String>::new());
+}
+
+#[test]
 fn pairing_needs_a_soloist_the_client_started() {
 	let mut app = app();
 	let pair_row = app.library.rows().iter().position(|r| r == s::LIB_PAIR).unwrap();
