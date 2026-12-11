@@ -52,6 +52,7 @@ Right change a value; Enter presses a button or edits text. Every change is save
 Soloist restarts by itself when a change needs it.
 
 * **Playback**: announce new songs, volume step, seek step, starting volume.
+* **Equalizer**: on or off, preset, the six bands, save as a preset of your own, delete it, apply now.
 * **Interface**: interface sounds, lists wrap around, media keys, typing echo, results per search.
 * **Soloist**: device name, output device, cache size, detailed log, the build's version and the days
   it has left, update Soloist now, allow Soloist on the home network, pair again.
@@ -81,6 +82,14 @@ Update now, What's new and Later. Update now downloads the release, checks it ag
 GitHub gives, puts the new files in place and starts the new version. Settings, About tab: the version,
 the changelog, check for updates at start (on by default), and Check for updates now, which turns into
 Update to Accessify <version> once one is known.
+
+## Equalizer
+
+Settings, Equalizer tab: Spotify's own six-band equalizer, inside Soloist, so only Spotify's sound
+changes. Choose one of Spotify's presets, or set the six bands (60 Hz to 15 kHz, -12 to +12 dB); a
+changed band makes it Manual, which can be saved under a name of your own. Spotify's presets can't be
+deleted; your own can. Soloist reads the equalizer from its preferences when it starts, so leaving the
+tab, closing the settings or Apply now restarts it and goes on with the song.
 
 ## Media keys and volume
 

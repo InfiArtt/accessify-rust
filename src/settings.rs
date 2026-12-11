@@ -28,12 +28,21 @@ pub enum Ctl {
 	Button,
 	/// Read-only information.
 	Info,
+	/// An equalizer band's gain, in hundredths of a dB.
+	Gain(i32),
 }
 
 /// Which setting a control changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
 	AnnounceTracks,
+	EqOn,
+	EqPreset,
+	/// The gain of the equalizer's band at this position.
+	EqBand(usize),
+	EqSaveAs,
+	EqDelete,
+	EqApply,
 	VolumeStep,
 	SeekStep,
 	InitialVolume,
@@ -103,6 +112,12 @@ impl Setting {
 			}
 			Ctl::Button => format!("{}, {}", self.label, s::BUTTON),
 			Ctl::Info => self.label.clone(),
+			Ctl::Gain(gain) => format!(
+				"{}, {}, {}",
+				self.label,
+				s::SLIDER,
+				crate::equalizer::gain_words(*gain)
+			),
 		}
 	}
 }
@@ -234,6 +249,7 @@ pub fn tabs(
 				),
 			],
 		),
+		(s::TAB_EQUALIZER, equalizer_tab(config)),
 		(
 			s::TAB_INTERFACE,
 			vec![
@@ -317,6 +333,93 @@ pub fn tabs(
 	]
 }
 
+/// The equalizer's controls: on or off, the preset, the six bands, and saving or deleting a preset.
+fn equalizer_tab(config: &Config) -> Vec<Setting> {
+	use crate::equalizer::{BANDS, band_name};
+	let (options, index) = preset_options(config);
+	let mut list = vec![
+		Setting::new(Id::EqOn, s::EQ_ON, Ctl::Check(config.eq_enabled)),
+		Setting::new(Id::EqPreset, s::EQ_PRESET, Ctl::Choice { options, index }),
+	];
+	for (position, band) in BANDS.iter().enumerate() {
+		list.push(Setting::new(
+			Id::EqBand(position),
+			&band_name(band),
+			Ctl::Gain(config.eq_gains[position]),
+		));
+	}
+	if config.eq_preset.is_empty() {
+		list.push(Setting::new(
+			Id::EqSaveAs,
+			s::EQ_SAVE_AS,
+			Ctl::Text {
+				value: String::new(),
+				secret: false,
+			},
+		));
+	}
+	if config.eq_custom.iter().any(|p| p.name == config.eq_preset) {
+		list.push(Setting::new(
+			Id::EqDelete,
+			&s::eq_delete(&config.eq_preset),
+			Ctl::Button,
+		));
+	}
+	list.push(Setting::new(Id::EqApply, s::EQ_APPLY, Ctl::Button));
+	list
+}
+
+/// The presets to choose from (Spotify's, then the user's), with Manual first while the gains were set
+/// by hand; and which one is chosen.
+fn preset_options(config: &Config) -> (Vec<String>, usize) {
+	let mut names: Vec<String> = Vec::new();
+	if config.eq_preset.is_empty() {
+		names.push(s::EQ_MANUAL.into());
+	}
+	names.extend(crate::equalizer::PRESETS.iter().map(|p| p.name.to_owned()));
+	names.extend(config.eq_custom.iter().map(|p| p.name.clone()));
+	let index = if config.eq_preset.is_empty() {
+		0
+	} else {
+		preset_keys(config)
+			.iter()
+			.position(|k| *k == config.eq_preset)
+			.unwrap_or(0)
+	};
+	(names, index)
+}
+
+/// The keys of the presets in the order offered: Spotify's keys, then the user's names.
+fn preset_keys(config: &Config) -> Vec<String> {
+	crate::equalizer::PRESETS
+		.iter()
+		.map(|p| p.key.to_owned())
+		.chain(config.eq_custom.iter().map(|p| p.name.clone()))
+		.collect()
+}
+
+/// Choose the preset `key`: its gains, and the equalizer on, as in Spotify.
+pub fn choose_preset(config: &mut Config, key: &str) {
+	let gains = crate::equalizer::spotify_preset(key)
+		.map(|p| p.gains)
+		.or_else(|| config.eq_custom.iter().find(|p| p.name == key).map(|p| p.gains));
+	if let Some(gains) = gains {
+		config.eq_gains = gains;
+		key.clone_into(&mut config.eq_preset);
+		config.eq_enabled = true;
+	}
+}
+
+impl Id {
+	/// Whether this setting is part of the equalizer, which Soloist takes in when it starts.
+	pub fn is_equalizer(self) -> bool {
+		matches!(
+			self,
+			Self::EqOn | Self::EqPreset | Self::EqBand(_) | Self::EqSaveAs | Self::EqDelete
+		)
+	}
+}
+
 /// What a key does to a control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -339,6 +442,10 @@ pub enum Applied {
 }
 
 /// Change the setting `id` by `act` in `config`. Buttons and text are handled by the app.
+#[expect(
+	clippy::too_many_lines,
+	reason = "one match over every setting, read best whole"
+)]
 pub fn change(config: &mut Config, id: Id, act: Act) -> Applied {
 	let slide = |value: i64, min: i64, max: i64, step: i64| -> Option<i64> {
 		let next = match act {
@@ -363,6 +470,42 @@ pub fn change(config: &mut Config, id: Id, act: Act) -> Applied {
 	let toggle = |on: bool| -> Option<bool> { (act == Act::Press).then_some(!on) };
 	match id {
 		Id::AnnounceTracks => set(toggle(config.announce_tracks), |v| config.announce_tracks = v),
+		Id::EqOn => set(toggle(config.eq_enabled), |v| config.eq_enabled = v),
+		Id::EqPreset => {
+			let keys = preset_keys(config);
+			// While the gains were set by hand, Manual comes first and the presets one place later.
+			let manual = usize::from(config.eq_preset.is_empty());
+			let index = if config.eq_preset.is_empty() {
+				0
+			} else {
+				keys.iter().position(|k| *k == config.eq_preset).unwrap_or(0)
+			};
+			match choose(index, keys.len() + manual) {
+				Some(next) if next >= manual => {
+					choose_preset(config, &keys[next - manual]);
+					Applied::Saved
+				}
+				_ => Applied::Nothing,
+			}
+		}
+		Id::EqBand(position) => {
+			use crate::equalizer::{GAIN_STEP, MAX_GAIN};
+			let gain = i64::from(config.eq_gains[position]);
+			set(
+				slide(
+					gain,
+					-i64::from(MAX_GAIN),
+					i64::from(MAX_GAIN),
+					i64::from(GAIN_STEP),
+				),
+				|v| {
+					config.eq_gains[position] = i32::try_from(v).unwrap_or(0);
+					// A band changed by hand: the gains are no preset's any more.
+					config.eq_preset.clear();
+					config.eq_enabled = true;
+				},
+			)
+		}
 		Id::UiSounds => set(toggle(config.ui_sounds), |v| config.ui_sounds = v),
 		Id::MediaKeys => set(toggle(config.media_keys), |v| config.media_keys = v),
 		Id::CheckUpdates => set(toggle(config.check_for_updates), |v| config.check_for_updates = v),
@@ -457,7 +600,14 @@ mod tests {
 		let tabs = tabs(&config, false, "Soloist", None);
 		assert_eq!(
 			tabs.iter().map(|t| t.0).collect::<Vec<_>>(),
-			["Playback", "Interface", "Soloist", "Account", "About"]
+			[
+				"Playback",
+				"Equalizer",
+				"Interface",
+				"Soloist",
+				"Account",
+				"About"
+			]
 		);
 		assert_eq!(
 			find(&tabs, Id::UiSounds).words(),
@@ -485,9 +635,9 @@ mod tests {
 			"Update Soloist now, button"
 		);
 		assert_eq!(find(&tabs, Id::Account).words(), "Not signed in to Spotify");
-		assert!(tabs[3].1.iter().all(|s| s.id != Id::SignOut));
+		assert!(tabs[4].1.iter().all(|s| s.id != Id::SignOut));
 		assert!(
-			self::tabs(&config, true, "Soloist", Some("9.0.0"))[3]
+			self::tabs(&config, true, "Soloist", Some("9.0.0"))[4]
 				.1
 				.iter()
 				.any(|s| s.id == Id::SignOut)

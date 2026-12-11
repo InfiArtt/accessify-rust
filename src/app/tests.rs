@@ -286,7 +286,7 @@ fn settings_change_and_save_at_once() {
 	let mut app = app();
 	let effects = press(&mut app, "ctrl+p");
 	assert!(
-		said(&effects).starts_with("Settings. Playback tab, 1 of 5. Announce new songs, check box, checked.")
+		said(&effects).starts_with("Settings. Playback tab, 1 of 6. Announce new songs, check box, checked.")
 	);
 	let effects = press(&mut app, "space");
 	assert!(!saved_config(&effects).unwrap().announce_tracks);
@@ -298,12 +298,18 @@ fn settings_change_and_save_at_once() {
 	assert!(press(&mut app, "home").contains(&Effect::Sound(Sound::Edge)) || app.config.volume_step == 1);
 	assert_eq!(
 		said(&press(&mut app, "ctrl+tab")),
-		"Interface tab, 2 of 5. Interface sounds, check box, checked"
+		"Equalizer tab, 2 of 6. Equalizer, check box, not checked"
 	);
 	assert_eq!(
-		said(&press(&mut app, "ctrl+shift+tab")),
-		"Playback tab, 1 of 5. Announce new songs, check box, not checked"
+		said(&press(&mut app, "ctrl+tab")),
+		"Interface tab, 3 of 6. Interface sounds, check box, checked"
 	);
+	press(&mut app, "ctrl+shift+tab");
+	assert_eq!(
+		said(&press(&mut app, "ctrl+shift+tab")),
+		"Playback tab, 1 of 6. Announce new songs, check box, not checked"
+	);
+	press(&mut app, "ctrl+tab");
 	press(&mut app, "ctrl+tab");
 	press(&mut app, "ctrl+tab");
 	// Soloist tab: renaming the device restarts Soloist with the new name.
@@ -362,7 +368,7 @@ fn a_new_client_id_signs_out_and_a_secret_key_is_never_read() {
 	);
 	app.config.api_key = "secret-key".into();
 	let tabs = app.settings_tabs();
-	let key = tabs[3].1.iter().find(|s| s.id == Id::ApiKey).unwrap();
+	let key = tabs[4].1.iter().find(|s| s.id == Id::ApiKey).unwrap();
 	assert_eq!(key.words(), "Soloist API key, edit, set");
 }
 
@@ -742,6 +748,7 @@ fn the_output_device_is_also_in_the_settings() {
 	press(&mut app, "ctrl+p");
 	press(&mut app, "ctrl+tab");
 	press(&mut app, "ctrl+tab");
+	press(&mut app, "ctrl+tab");
 	assert_eq!(
 		said(&press(&mut app, "down")),
 		"Output device: System default, button"
@@ -900,7 +907,7 @@ fn soloist_log_tells_the_build_and_a_rejected_key() {
 	);
 	let tabs = app.settings_tabs();
 	assert!(
-		tabs[2]
+		tabs[3]
 			.1
 			.iter()
 			.any(|s| s.words() == "Soloist 2.0.0.23, expires in 89 days")
@@ -997,7 +1004,7 @@ fn a_newer_accessify_is_offered_and_installed() {
 fn updates_are_checked_from_the_settings() {
 	let mut app = app();
 	let tabs = app.settings_tabs();
-	let button = tabs[4].1.iter().find(|s| s.id == Id::UpdateApp).unwrap();
+	let button = tabs[5].1.iter().find(|s| s.id == Id::UpdateApp).unwrap();
 	assert_eq!(
 		button.words(),
 		format!(
@@ -1032,7 +1039,7 @@ fn updates_are_checked_from_the_settings() {
 	assert!(said(&effects).starts_with("Accessify 9.0.0 is available."));
 	assert!(app.settings.is_some());
 	let tabs = app.settings_tabs();
-	assert!(tabs[4].1.iter().any(|s| s.label == "Update to Accessify 9.0.0"));
+	assert!(tabs[5].1.iter().any(|s| s.label == "Update to Accessify 9.0.0"));
 	app.update_app();
 	assert!(
 		app.take()
@@ -1133,6 +1140,7 @@ fn media_keys_work_whatever_is_open() {
 	assert!(app.settings.is_some());
 	// Turning them off in the settings gives them back to Windows.
 	press(&mut app, "ctrl+tab");
+	press(&mut app, "ctrl+tab");
 	press(&mut app, "down");
 	assert_eq!(
 		said(&press(&mut app, "down")),
@@ -1163,4 +1171,97 @@ fn a_stop_to_buffer_mid_song_is_said_and_counted() {
 	// A new song starts counting again.
 	app.handle(log(LogNote::Codec("flac".into())));
 	assert_eq!(app.quality_words(), "FLAC");
+}
+
+#[test]
+fn the_equalizer_takes_presets_bands_and_presets_of_ones_own() {
+	let mut app = app();
+	playing(&mut app);
+	press(&mut app, "ctrl+p");
+	assert_eq!(
+		said(&press(&mut app, "ctrl+tab")),
+		"Equalizer tab, 2 of 6. Equalizer, check box, not checked"
+	);
+	assert_eq!(
+		said(&press(&mut app, "down")),
+		"Preset: Flat, left and right arrows change it"
+	);
+	// Choosing a preset turns the equalizer on with its gains, as in Spotify.
+	let effects = press(&mut app, "right");
+	assert_eq!(
+		said(&effects),
+		"Preset: Acoustic, left and right arrows change it"
+	);
+	let saved = saved_config(&effects).unwrap();
+	assert!(saved.eq_enabled);
+	assert_eq!(saved.eq_gains, crate::equalizer::PRESETS[1].gains);
+	assert_eq!(said(&press(&mut app, "down")), "60 Hz, slider, +4.9 dB");
+	// Changing a band makes it Manual.
+	let effects = press(&mut app, "right");
+	assert_eq!(said(&effects), "60 Hz, slider, +5.4 dB");
+	assert_eq!(saved_config(&effects).unwrap().eq_preset, "");
+	assert_eq!(
+		said(&press(&mut app, "up")),
+		"Preset: Manual, left and right arrows change it"
+	);
+	// Manual can be saved under a name of one's own, which Spotify's names can't take.
+	let save = app.settings_tabs()[1]
+		.1
+		.iter()
+		.position(|s| s.id == Id::EqSaveAs)
+		.unwrap();
+	app.settings.as_mut().unwrap().index = save - 1;
+	assert_eq!(
+		said(&press(&mut app, "down")),
+		"Save as a preset of your own, type a name, edit, blank"
+	);
+	press(&mut app, "return");
+	type_text(&mut app, "rock");
+	assert_eq!(said(&press(&mut app, "return")), s::EQ_NAME_TAKEN);
+	press(&mut app, "return");
+	type_text(&mut app, "Enak");
+	let effects = press(&mut app, "return");
+	assert_eq!(said(&effects), "Saved as Enak.");
+	let saved = saved_config(&effects).unwrap();
+	assert_eq!(saved.eq_preset, "Enak");
+	assert_eq!(saved.eq_custom[0].gains[0], 540);
+	// One's own preset is in the list after Spotify's, and can be deleted; Spotify's can't.
+	let tabs = app.settings_tabs();
+	let rows: Vec<String> = tabs[1].1.iter().map(Setting::words).collect();
+	assert!(rows.contains(&"Delete the preset Enak, button".to_owned()));
+	assert!(rows.contains(&"Preset: Enak, left and right arrows change it".to_owned()));
+	let delete = tabs[1].1.iter().position(|s| s.id == Id::EqDelete).unwrap();
+	app.settings.as_mut().unwrap().index = delete;
+	let effects = press(&mut app, "return");
+	assert_eq!(said(&effects), "Enak deleted. The equalizer is Flat now.");
+	assert_eq!(saved_config(&effects).unwrap().eq_custom, Vec::new());
+	assert!(app.settings_tabs()[1].1.iter().all(|s| s.id != Id::EqDelete));
+	// Leaving the tab restarts Soloist with the equalizer, and the song goes on.
+	let effects = press(&mut app, "ctrl+tab");
+	assert!(effects.contains(&Effect::RestartSoloist));
+	assert!(said(&effects).ends_with(s::EQ_APPLYING));
+	assert!(app.resume.is_some());
+	// Nothing changed since: closing the settings restarts nothing.
+	assert!(!press(&mut app, "escape").contains(&Effect::RestartSoloist));
+}
+
+#[test]
+fn the_equalizer_can_be_applied_at_once() {
+	let mut app = app();
+	press(&mut app, "ctrl+p");
+	press(&mut app, "ctrl+tab");
+	let apply = app.settings_tabs()[1]
+		.1
+		.iter()
+		.position(|s| s.id == Id::EqApply)
+		.unwrap();
+	app.settings.as_mut().unwrap().index = apply;
+	assert_eq!(said(&press(&mut app, "return")), s::EQ_NOTHING_TO_APPLY);
+	app.settings.as_mut().unwrap().index = 0;
+	press(&mut app, "space");
+	app.settings.as_mut().unwrap().index = apply;
+	let effects = press(&mut app, "return");
+	assert!(effects.contains(&Effect::RestartSoloist));
+	// Applied already: closing restarts nothing more.
+	assert!(!press(&mut app, "escape").contains(&Effect::RestartSoloist));
 }

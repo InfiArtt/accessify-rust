@@ -136,6 +136,27 @@ pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_KEYS: &str = "Control+Tab changes the tab, Tab and the arrows move, Left and Right change, Enter \
 	presses, Escape closes.";
 pub const TAB_PLAYBACK: &str = "Playback";
+pub const TAB_EQUALIZER: &str = "Equalizer";
+pub const EQ_ON: &str = "Equalizer";
+pub const EQ_PRESET: &str = "Preset";
+pub const EQ_MANUAL: &str = "Manual";
+pub const EQ_SAVE_AS: &str = "Save as a preset of your own, type a name";
+pub const EQ_APPLY: &str = "Apply now and listen";
+pub const EQ_APPLYING: &str = "Equalizer applied. Soloist restarts, and the song goes on where it was.";
+pub const EQ_NAME_TAKEN: &str = "A preset has that name already. Choose another name.";
+pub const EQ_NOTHING_TO_APPLY: &str = "The equalizer is already in use as it is.";
+
+pub fn eq_saved(name: &str) -> String {
+	format!("Saved as {name}.")
+}
+
+pub fn eq_delete(name: &str) -> String {
+	format!("Delete the preset {name}")
+}
+
+pub fn eq_deleted(name: &str) -> String {
+	format!("{name} deleted. The equalizer is Flat now.")
+}
 pub const TAB_INTERFACE: &str = "Interface";
 pub const TAB_SOLOIST: &str = "Soloist";
 pub const TAB_ACCOUNT: &str = "Account";

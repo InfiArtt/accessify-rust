@@ -4,6 +4,19 @@ Each version gets a `## Version <version>` section; pushing a new version in `Ca
 publishes it as a GitHub release with that section as its notes. Changes not released yet go under
 `## Unreleased`.
 
+## Version 0.3.0
+
+* An equalizer for Spotify only: Spotify's own six-band equalizer, which Soloist carries inside, so
+  NVDA and the rest of the computer sound as before. Settings, Equalizer tab:
+  * Spotify's presets, from Flat, Acoustic, Bass booster and Bass reducer to Treble reducer and Vocal
+    booster, with the gains of Spotify's desktop app. They can't be deleted.
+  * The six bands, 60 Hz to 15 kHz, from -12 to +12 dB in half-decibel steps. Changing one makes the
+    equalizer Manual.
+  * Manual can be saved under a name of your own; your own presets come after Spotify's, and only they
+    can be deleted.
+  * Soloist takes the equalizer in when it starts, so leaving the tab, closing the settings or Apply
+    now restarts it, and the song goes on where it was.
+
 ## Version 0.2.1
 
 * Audio quality says more: each song's loudness, and the format Windows runs the output device at

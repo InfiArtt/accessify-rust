@@ -50,6 +50,13 @@ pub struct Config {
 	pub ui_sounds: bool,
 	/// The keyboard's media keys control Accessify from any window.
 	pub media_keys: bool,
+	/// Spotify's equalizer, in Soloist: on or off, the preset chosen (a key of Spotify's, a saved
+	/// preset's name, or empty for gains set by hand), the six gains in hundredths of a dB, and the
+	/// presets the user saved.
+	pub eq_enabled: bool,
+	pub eq_preset: String,
+	pub eq_gains: crate::equalizer::Gains,
+	pub eq_custom: Vec<crate::equalizer::CustomPreset>,
 	/// Ask GitHub for a newer Accessify at start.
 	pub check_for_updates: bool,
 	/// Let the arrows go round from the last item to the first and back.
@@ -90,6 +97,10 @@ impl Default for Config {
 			ui_sounds: true,
 			check_for_updates: true,
 			media_keys: true,
+			eq_enabled: false,
+			eq_preset: "flat".into(),
+			eq_gains: [0; 6],
+			eq_custom: Vec::new(),
 			wrap_lists: false,
 			typing_echo: "characters".into(),
 			volume_step: 5,

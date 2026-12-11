@@ -301,6 +301,8 @@ pub struct App {
 	soloist_days_left: Option<u32>,
 	/// Spotify refused the API key at Soloist's last login.
 	key_rejected: bool,
+	/// The equalizer changed since Soloist last started: it takes it in when it starts again.
+	eq_dirty: bool,
 	/// What Soloist streams, from its log.
 	codec: Option<String>,
 	bitrate: Option<u32>,
@@ -364,6 +366,7 @@ impl App {
 			soloist_version: None,
 			soloist_days_left: None,
 			key_rejected: false,
+			eq_dirty: false,
 			codec: None,
 			bitrate: None,
 			sample_rate: None,
@@ -1034,6 +1037,21 @@ impl App {
 		self.refresh_settings();
 	}
 
+	/// Restart Soloist so it takes in the equalizer, going on with the song.
+	fn apply_equalizer(&mut self) {
+		self.eq_dirty = false;
+		self.keep_playing_after_restart();
+		self.out.say_now(s::EQ_APPLYING);
+		self.restart_soloist();
+	}
+
+	/// Leaving the equalizer (another tab, or closing the settings) puts its changes to use.
+	fn leave_equalizer(&mut self) {
+		if self.eq_dirty {
+			self.apply_equalizer();
+		}
+	}
+
 	/// Soloist is about to restart: note what plays and where, to go on with it afterwards.
 	fn keep_playing_after_restart(&mut self) {
 		if let Some(item) = self.playback.item.as_ref().filter(|_| self.playback.is_playing()) {
@@ -1563,6 +1581,7 @@ impl App {
 		let count = tabs[dialog.tab].1.len();
 		match (key.name.as_str(), key.ctrl, key.alt) {
 			("tab", true, false) => {
+				let leaving_equalizer = tabs[dialog.tab].0 == s::TAB_EQUALIZER;
 				dialog.tab = if key.shift {
 					(dialog.tab + tabs.len() - 1) % tabs.len()
 				} else {
@@ -1576,6 +1595,9 @@ impl App {
 					s::tab_of(name, dialog.tab + 1, tabs.len()),
 					list[0].words()
 				));
+				if leaving_equalizer {
+					self.leave_equalizer();
+				}
 			}
 			("tab" | "up" | "down", false, false) => {
 				let back = key.name == "up" || (key.name == "tab" && key.shift);
@@ -1592,6 +1614,7 @@ impl App {
 				self.out.sound(Sound::Close);
 				self.out
 					.say_now(format!("{}. {}", s::MENU_CLOSED, self.pane_words()));
+				self.leave_equalizer();
 			}
 			("left" | "right" | "home" | "end" | "return" | "enter" | "space", false, false) => {
 				let act = match key.name.as_str() {
@@ -1636,6 +1659,9 @@ impl App {
 			}
 			applied => {
 				self.save_config();
+				if setting.id.is_equalizer() {
+					self.eq_dirty = true;
+				}
 				if setting.id == Id::MediaKeys {
 					self.out.push(Effect::MediaKeys(self.config.media_keys));
 				}
@@ -1652,6 +1678,22 @@ impl App {
 	fn press_setting(&mut self, id: Id) {
 		match id {
 			Id::UpdateSoloist => self.install_soloist(),
+			Id::EqApply => {
+				if self.eq_dirty {
+					self.apply_equalizer();
+				} else {
+					self.out.say_now(s::EQ_NOTHING_TO_APPLY);
+				}
+			}
+			Id::EqDelete => {
+				let name = std::mem::take(&mut self.config.eq_preset);
+				self.config.eq_custom.retain(|p| p.name != name);
+				settings::choose_preset(&mut self.config, "flat");
+				self.save_config();
+				self.eq_dirty = true;
+				self.refresh_settings();
+				self.out.say_now(s::eq_deleted(&name));
+			}
 			Id::UpdateApp => self.update_app(),
 			Id::Changelog => self.open_changelog(),
 			Id::AllowNetwork => self.allow_network(),
@@ -1674,6 +1716,30 @@ impl App {
 	/// Save a text setting after editing.
 	fn commit_text(&mut self, id: Id, text: String) {
 		match id {
+			Id::EqSaveAs if !text.is_empty() => {
+				let taken = crate::equalizer::PRESETS
+					.iter()
+					.any(|p| p.name.eq_ignore_ascii_case(&text) || p.key == text)
+					|| self
+						.config
+						.eq_custom
+						.iter()
+						.any(|p| p.name.eq_ignore_ascii_case(&text));
+				if taken {
+					self.out.sound(Sound::Error);
+					self.out.say_now(s::EQ_NAME_TAKEN);
+					return;
+				}
+				self.config.eq_custom.push(crate::equalizer::CustomPreset {
+					name: text.clone(),
+					gains: self.config.eq_gains,
+				});
+				self.config.eq_preset.clone_from(&text);
+				self.save_config();
+				self.refresh_settings();
+				self.out.sound(Sound::Enter);
+				self.out.say_now(s::eq_saved(&text));
+			}
 			Id::DeviceName if !text.is_empty() && text != self.config.device_name => {
 				self.config.device_name = text;
 				self.save_config();

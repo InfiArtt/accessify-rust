@@ -10,6 +10,7 @@ mod app;
 mod audio;
 mod config;
 mod effect;
+mod equalizer;
 mod firewall;
 mod http;
 mod input;
@@ -87,6 +88,11 @@ struct World {
 /// When Soloist won't start on the chosen output device (unplugged, say), it starts on the system
 /// default instead, and the app says so.
 fn start_and_report(config: &Config, child: &Arc<Mutex<Option<Child>>>, poster: &Poster) {
+	// Soloist takes in the equalizer as it starts.
+	let gains = config.eq_enabled.then_some(config.eq_gains);
+	if let Err(reason) = equalizer::write(&config.soloist_data_dir(), gains) {
+		poster.post(Event::Notice(s::failed(&reason)));
+	}
 	let mut result = soloist::start(config);
 	let mut used = config.clone();
 	if matches!(result, Err(soloist::StartError::Failed(_))) && !config.audio_device.is_empty() {
