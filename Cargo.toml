@@ -1,0 +1,47 @@
+[package]
+name = "accessify"
+version = "0.1.0"
+edition = "2024"
+description = "An accessible Windows client for Spotify Soloist"
+
+# No dependency may need `raw-dylib` (windows-sys 0.60 and later, getrandom 0.3 and later):
+# the GNU toolchain's dlltool needs an assembler that it does not ship. HTTPS goes through
+# Windows' own WinHTTP, so no TLS library is needed either.
+[dependencies]
+base64 = "0.23.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+windows-sys = { version = "0.59", features = [
+	"Win32_Foundation",
+	"Win32_Graphics_Gdi",
+	"Win32_Media_Audio",
+	"Win32_Networking_WinHttp",
+	"Win32_Security_Cryptography",
+	"Win32_System_Com",
+	"Win32_System_DataExchange",
+	"Win32_System_LibraryLoader",
+	"Win32_System_Memory",
+	# ShellExecuteExW and SHELLEXECUTEINFOW (the firewall's UAC prompt) need it.
+	"Win32_System_Registry",
+	"Win32_System_Threading",
+	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_Shell",
+	"Win32_UI_WindowsAndMessaging",
+] }
+windows-targets = "0.52"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Field names follow Spotify's JSON; format! into a String reads better than write!.
+struct_field_names = "allow"
+format_push_string = "allow"
+# Settings and app state are naturally flags.
+struct_excessive_bools = "allow"
+
+[profile.release]
+lto = true
+strip = true

@@ -1,0 +1,104 @@
+# Accessify
+
+A Spotify client for blind users, built on **Spotify Soloist**, Spotify's official headless player.
+
+Like Delta, the window has no controls in it: the app reads every key itself and speaks through NVDA,
+with short interface sounds. Everything, from installing Soloist to every setting, happens inside the
+app. There is no file to edit and nothing to restart.
+
+## What you need
+
+* Windows 10 or later, 64-bit, NVDA, and Spotify Premium.
+* `nvdaControllerClient.dll` (64-bit) next to `accessify.exe`. Without it the app is silent.
+
+## First start
+
+The app opens **Setup** by itself and lands on the first step not done yet. Up and Down move between
+the steps, Enter does one; each step says when it is done.
+
+1. **Soloist**: Enter downloads the official Windows build from Spotify and installs it. When a build
+   expires (Spotify's builds last 90 days), the app downloads the new one by itself.
+2. **Soloist API key**: Enter opens Spotify's page. Sign in, create a key and copy it.
+3. **Paste the API key**: back in the app, Enter takes the key from the clipboard and starts Soloist.
+4. **Spotify sign-in**: Enter opens the browser to sign in. No app of your own is needed.
+5. **Pairing**: in the Spotify app on your phone or computer, choose "Accessify" in the device
+   list and play something. The setup says when it worked. This is needed only once.
+
+Setup stays in the library to come back to.
+
+## The panes
+
+F6 and Shift+F6 move between them; Control+1 to Control+4 jump to one.
+
+* **Library**: Search, Liked Songs, Albums, Podcasts, Artists, your playlists, then Setup, Pair the
+  device again, Settings and Keyboard help.
+* **Main**: what you opened. In the search, Tab moves between the search field, the search type and the
+  results.
+* **Now playing bar**: what plays, Previous, Play or Pause, Next, Position, Volume, Shuffle, Repeat,
+  Active device, Output device and Queue. Tab, Up and Down move; Left and Right change; Enter or Space
+  presses.
+* **Queue panel**: the songs up next, opened and closed with Control+E. Enter plays a song now.
+
+Every list says "item, 3 of 12". Typing letters filters a list; Backspace removes a letter and Escape
+clears the filter.
+
+## Settings
+
+Control+P, or Settings in the library. Control+Tab changes the tab; Tab and the arrows move; Left and
+Right change a value; Enter presses a button or edits text. Every change is saved and used at once, and
+Soloist restarts by itself when a change needs it.
+
+* **Playback**: announce new songs, volume step, seek step, starting volume.
+* **Interface**: interface sounds, lists wrap around, typing echo, results per search.
+* **Soloist**: device name, output device, cache size, detailed log, update Soloist now, allow Soloist on
+  the home network, pair again.
+
+## Output device
+
+Soloist itself always plays on Windows' default output. Accessify can send it elsewhere, for example
+music on headphones while NVDA stays on the speakers: Output device in the now playing bar or in the
+settings lists the devices; Enter on one restarts Soloist there and goes on with the song from where it
+was. This uses the same Windows feature as "App volume and device preferences" (and EarTrumpet), which
+Microsoft does not document, so a future Windows update could break it; Accessify then says so.
+* **Account**: sign in again, sign out, the Soloist API key, and an own Client ID for when the shared
+  one is busy.
+
+## Keys
+
+Press F1 in the app for the full list. The main ones follow Spotify's desktop app:
+
+* Space: play or pause
+* Control+Right / Control+Left: next / previous song
+* Shift+Right / Shift+Left: forward / back by the seek step
+* Control+Up / Control+Down: volume
+* Control+S: shuffle. Control+R: repeat mode
+* Control+L or Control+K: search
+* Alt+Left or Backspace: back
+* Enter: open or play. Shift+Enter: add a song to the queue
+* Applications key or Shift+F10: actions (Play, Add to queue, Go to album, Go to artist)
+* Control+E: queue panel. Control+D: active device. Control+I: what is playing. Control+P: settings
+
+## What Soloist does not offer
+
+* Its WebSocket API only controls playback and the queue; search and the library use the Web API.
+* `add_to_queue` takes songs only.
+* Soloist has no audio device choice of its own; Accessify routes it through Windows (see above).
+* There is no logout; to change accounts, pair the device again.
+
+## Building
+
+Needs Rust (`stable-x86_64-pc-windows-gnu` is enough):
+
+```powershell
+.\build.ps1 -NvdaDll "C:\path\to\nvdaControllerClient.dll"
+```
+
+Tests: `cargo test`; lint: `cargo clippy --all-targets`; format: `cargo fmt`. The dependencies avoid
+`raw-dylib` (windows-sys 0.59, tungstenite 0.24) and HTTPS goes through Windows' own WinHTTP, because the
+GNU toolchain's `dlltool` ships without an assembler.
+
+The code: `app.rs` is the whole app (panes, setup, keys, what is said) and returns `effect::Effect`s
+that `main.rs` carries out; `settings.rs` is the settings table; `list.rs` and `input.rs` are the
+virtual list and text field; `installer.rs` downloads Soloist; `platform.rs` is the window and keyboard;
+`strings.rs` holds the texts the app speaks. Settings are kept in `%APPDATA%\accessify\config.json`
+by the app itself.

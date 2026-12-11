@@ -1,0 +1,771 @@
+//! Talking to Spotify Soloist: starting it, and its local WebSocket API.
+//!
+//! Soloist plays the audio; this module sends it commands and turns what it reports into [`Event`]s.
+//! The protocol is described at <https://developer.spotify.com/documentation/soloist/reference/websocket-api>.
+
+use crate::config::Config;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+/// Exit code of a Soloist build that is more than 90 days old.
+pub const EXIT_EXPIRED: i32 = 10;
+/// How often the connection thread looks for commands to send while it waits for events.
+const POLL: Duration = Duration::from_millis(100);
+/// How long to wait before connecting again after the connection was lost.
+const RECONNECT_DELAY: Duration = Duration::from_secs(3);
+
+/// Something Soloist reports. Unknown event types are kept as [`Event::Unknown`].
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+	/// Whether a Spotify account is connected to the device.
+	AuthState {
+		logged_in: bool,
+		#[serde(default)]
+		is_active: bool,
+		#[serde(default)]
+		device_name: String,
+	},
+	/// The whole playback state, sent on connect and for `get_state`.
+	PlaybackState(PlaybackState),
+	/// A new item started.
+	TrackChanged {
+		#[serde(default)]
+		item: Option<Entity>,
+	},
+	/// Playing, paused, buffering or idle.
+	PlaybackChanged { status: String },
+	/// The volume, 0 to 100.
+	VolumeChanged { volume: f64 },
+	/// The device became active or inactive.
+	DeviceChanged {
+		is_active: bool,
+		#[serde(default)]
+		device_name: String,
+	},
+	/// What is being played from (album, playlist...).
+	ContextChanged {
+		#[serde(default)]
+		context: Option<Value>,
+	},
+	/// Shuffle and repeat.
+	OptionsChanged { options: Options },
+	/// Where playback is, to count on from.
+	PositionSync { position: Position },
+	/// The queue, for `get_queue` and whenever it changes.
+	QueueChanged {
+		#[serde(default)]
+		previous: Vec<QueueEntry>,
+		#[serde(default)]
+		upcoming: Vec<QueueEntry>,
+	},
+	/// A command was accepted (not necessarily carried out yet).
+	CommandResult { command: String },
+	/// A command was refused.
+	Error { message: String },
+	/// An event type this client does not know.
+	#[serde(other)]
+	Unknown,
+}
+
+/// The playback state as `playback_state` and `get_state` report it.
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct PlaybackState {
+	pub status: String,
+	pub item: Option<Entity>,
+	/// What is being played from (album, playlist...), as Soloist describes it.
+	pub context: Option<Value>,
+	pub position: Option<Position>,
+	pub volume: Option<f64>,
+	pub is_active: bool,
+	pub options: Option<Options>,
+}
+
+/// The URI of a context (album, playlist...), to play within it again.
+pub fn context_uri(context: &Value) -> Option<String> {
+	["/uri", "/entity/uri"]
+		.iter()
+		.find_map(|path| context.pointer(path).and_then(Value::as_str))
+		.filter(|uri| uri.starts_with("spotify:"))
+		.map(str::to_owned)
+}
+
+/// The name of a context (album, playlist...): its decorated name, its own name, or its URI.
+pub fn context_name(context: &Value) -> Option<String> {
+	[
+		"/decorations/identity/name",
+		"/entity/decorations/identity/name",
+		"/name",
+		"/uri",
+		"/entity/uri",
+	]
+	.iter()
+	.find_map(|path| context.pointer(path).and_then(Value::as_str))
+	.or_else(|| context.as_str())
+	.filter(|name| !name.is_empty())
+	.map(str::to_owned)
+}
+
+/// Where playback was at a moment, and how fast it advances.
+#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq)]
+#[serde(default)]
+pub struct Position {
+	pub position_ms: f64,
+	pub timestamp_ms: f64,
+	pub speed: f64,
+}
+
+impl Position {
+	/// The position at `now_ms` (milliseconds since 1970), counted on from the reported one.
+	pub fn at(&self, now_ms: f64) -> u64 {
+		let elapsed = (now_ms - self.timestamp_ms).max(0.0);
+		let position = self.position_ms + elapsed * self.speed;
+		// Positions are whole milliseconds well inside u64.
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "clamped to >= 0"
+		)]
+		let ms = position.max(0.0) as u64;
+		ms
+	}
+}
+
+/// Shuffle and repeat.
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct Options {
+	pub shuffle: bool,
+	/// `off`, `context` or `track`.
+	pub repeat: String,
+}
+
+/// One entry of the queue.
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct QueueEntry {
+	pub uid: String,
+	/// `context`, `queue` or `autoplay`.
+	pub source: String,
+	pub item: Option<Entity>,
+}
+
+/// A song, episode or other item as Soloist describes it.
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct Entity {
+	pub uri: String,
+	pub entity_type: String,
+	pub decorations: Value,
+}
+
+impl Entity {
+	/// The item's name.
+	pub fn name(&self) -> String {
+		name_of(&self.decorations).unwrap_or_default()
+	}
+
+	/// The names of its artists or creators, joined with commas.
+	pub fn creators(&self) -> String {
+		self.decorations
+			.get("creators")
+			.and_then(Value::as_array)
+			.map_or_default(|list| {
+				list.iter()
+					.filter_map(creator_name)
+					.collect::<Vec<_>>()
+					.join(", ")
+			})
+	}
+
+	/// The length of the item in milliseconds, when known.
+	pub fn duration_ms(&self) -> Option<u64> {
+		self.decorations
+			.pointer("/playback/duration_ms")
+			.and_then(Value::as_u64)
+	}
+}
+
+/// The name in a decorations object: `identity.name`.
+fn name_of(decorations: &Value) -> Option<String> {
+	decorations
+		.pointer("/identity/name")
+		.and_then(Value::as_str)
+		.map(str::to_owned)
+}
+
+/// A creator's name: creators may be entities, decorated entities or plain names.
+fn creator_name(creator: &Value) -> Option<String> {
+	if let Some(name) = creator.as_str() {
+		return Some(name.to_owned());
+	}
+	[
+		"/decorations/identity/name",
+		"/entity/decorations/identity/name",
+		"/identity/name",
+		"/name",
+	]
+	.iter()
+	.find_map(|path| creator.pointer(path).and_then(Value::as_str))
+	.map(str::to_owned)
+}
+
+/// Build a command message: `{"type": "command", "command": name, ...fields}`.
+pub fn command(name: &str, fields: &[(&str, Value)]) -> String {
+	let mut message = json!({"type": "command", "command": name});
+	for (key, value) in fields {
+		message[*key] = value.clone();
+	}
+	message.to_string()
+}
+
+/// The commands that set a repeat mode (`off`, `context` or `track`), in the order Soloist needs them.
+pub fn repeat_commands(mode: &str) -> Vec<String> {
+	let set = |name: &str, on: bool| command(name, &[("enabled", json!(on))]);
+	match mode {
+		"context" => vec![set("set_repeat_track", false), set("set_repeat_context", true)],
+		"track" => vec![set("set_repeat_context", false), set("set_repeat_track", true)],
+		_ => vec![set("set_repeat_track", false), set("set_repeat_context", false)],
+	}
+}
+
+/// What the connection thread reports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Report {
+	/// Connected to Soloist.
+	Connected,
+	/// The connection could not be made or was lost; it is tried again.
+	Disconnected(String),
+	/// Soloist reported something.
+	Event(Box<Event>),
+}
+
+/// A handle to send commands to Soloist; the connection lives in its own thread.
+#[derive(Clone)]
+pub struct Connection {
+	commands: Sender<String>,
+}
+
+impl Connection {
+	/// Send a command message (see [`command`]). Sent once connected; dropped if the client is closing.
+	pub fn send(&self, message: String) {
+		let _ = self.commands.send(message);
+	}
+}
+
+/// Read the address Soloist's WebSocket listens on from `ws.addr` and `ws.port` in its data directory.
+pub fn read_ws_address(data_dir: &Path) -> Option<SocketAddr> {
+	let addr = std::fs::read_to_string(data_dir.join("ws.addr")).ok()?;
+	parse_ws_address(
+		&addr,
+		std::fs::read_to_string(data_dir.join("ws.port")).ok().as_deref(),
+	)
+}
+
+/// Combine the contents of `ws.addr` and `ws.port` into a socket address.
+pub fn parse_ws_address(addr: &str, port: Option<&str>) -> Option<SocketAddr> {
+	let addr = addr.trim().trim_start_matches("ws://").trim_end_matches('/');
+	if let Ok(full) = addr.parse::<SocketAddr>() {
+		return Some(full);
+	}
+	let port: u16 = port?.trim().parse().ok()?;
+	let host = if addr.is_empty() || addr == "0.0.0.0" {
+		"127.0.0.1"
+	} else {
+		addr
+	};
+	format!("{host}:{port}").parse().ok()
+}
+
+/// How Soloist is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+	/// As a Spotify Connect device with the WebSocket API on.
+	Daemon,
+	/// Only to pair: wait for a Spotify app to choose the device, store the session, and exit.
+	Pair,
+}
+
+/// The arguments to start Soloist with, from the settings. The API key comes separately.
+pub fn daemon_args(config: &Config, mode: Mode) -> Vec<String> {
+	let mut args = vec!["--device-name".to_owned(), config.device_name.clone()];
+	args.extend([
+		"--data-dir".to_owned(),
+		config.soloist_data_dir().display().to_string(),
+	]);
+	if !config.cache_dir.trim().is_empty() {
+		args.extend(["--cache-dir".to_owned(), config.cache_dir.trim().to_owned()]);
+	}
+	// Soloist refuses cache sizes between 1 and 99 MB.
+	if config.cache_size_mb > 0 {
+		args.extend([
+			"--cache-size".to_owned(),
+			config.cache_size_mb.max(100).to_string(),
+		]);
+	}
+	if config.verbose_log {
+		args.push("--verbose".to_owned());
+	}
+	match mode {
+		Mode::Daemon => {
+			if let Some(volume) = config.initial_volume {
+				args.extend(["--initial-volume".to_owned(), volume.min(100).to_string()]);
+			}
+			args.extend(["--ws".to_owned(), config.ws_address.clone()]);
+		}
+		Mode::Pair => args.push("--pair".to_owned()),
+	}
+	args
+}
+
+/// Why Soloist could not be started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartError {
+	/// There is no `soloist.exe` yet.
+	NotInstalled,
+	/// There is no API key yet.
+	NoKey,
+	/// The build is more than 90 days old.
+	Expired,
+	Failed(String),
+}
+
+impl StartError {
+	/// The reason in words.
+	pub fn text(&self) -> String {
+		match self {
+			Self::NotInstalled => crate::strings::SOLOIST_NOT_INSTALLED.into(),
+			Self::NoKey => crate::strings::SOLOIST_NO_KEY.into(),
+			Self::Expired => crate::strings::SOLOIST_EXPIRED.into(),
+			Self::Failed(reason) => reason.clone(),
+		}
+	}
+}
+
+/// Start Soloist in `mode`, its output going to `accessify.log` in its data directory.
+fn spawn(config: &Config, mode: Mode) -> Result<Child, StartError> {
+	let path = config.soloist_path.trim();
+	if path.is_empty() || !Path::new(path).exists() {
+		return Err(StartError::NotInstalled);
+	}
+	let api_key = config.effective_api_key();
+	if api_key.is_empty() {
+		return Err(StartError::NoKey);
+	}
+	let failed = |e: std::io::Error| StartError::Failed(e.to_string());
+	let data_dir = config.soloist_data_dir();
+	std::fs::create_dir_all(&data_dir).map_err(failed)?;
+	// Old address files of a Soloist that did not shut down cleanly would point nowhere.
+	let _ = std::fs::remove_file(data_dir.join("ws.addr"));
+	let _ = std::fs::remove_file(data_dir.join("ws.port"));
+	let log = std::fs::File::create(data_dir.join("accessify.log")).map_err(failed)?;
+	let log_err = log.try_clone().map_err(failed)?;
+	let mut command = Command::new(path);
+	command
+		.args(daemon_args(config, mode))
+		.arg("--api-key")
+		.arg(&api_key);
+	command.stdin(Stdio::null()).stdout(log).stderr(log_err);
+	hide_console(&mut command);
+	command
+		.spawn()
+		.map_err(|e| StartError::Failed(format!("Soloist could not be started: {e}")))
+}
+
+/// Why Soloist exited early.
+fn exit_reason(status: std::process::ExitStatus, config: &Config) -> StartError {
+	match status.code() {
+		Some(EXIT_EXPIRED) => StartError::Expired,
+		_ => StartError::Failed(format!(
+			"Soloist stopped ({status}). The API key may be wrong, or another Soloist may be using its data \
+			folder. Details are in accessify.log in {}.",
+			config.soloist_data_dir().display()
+		)),
+	}
+}
+
+/// Pair again: start Soloist with `--pair` and wait until a Spotify app chooses the device.
+///
+/// Soloist replaces the stored session and exits. No other Soloist may use the data directory meanwhile.
+pub fn pair(config: &Config) -> Result<(), StartError> {
+	let mut child = spawn(config, Mode::Pair)?;
+	let deadline = Instant::now() + Duration::from_secs(config.pair_timeout_seconds);
+	loop {
+		if let Some(status) = child.try_wait().map_err(|e| StartError::Failed(e.to_string()))? {
+			return if status.success() {
+				Ok(())
+			} else {
+				Err(exit_reason(status, config))
+			};
+		}
+		if Instant::now() > deadline {
+			let _ = child.kill();
+			return Err(StartError::Failed(crate::strings::PAIR_TIMED_OUT.into()));
+		}
+		std::thread::sleep(POLL);
+	}
+}
+
+/// Start Soloist with the WebSocket API on, and wait until it says where it listens.
+///
+/// Returns the running process (to stop when the client closes) and the address.
+pub fn start(config: &Config) -> Result<(Child, SocketAddr), StartError> {
+	let mut child = spawn(config, Mode::Daemon)?;
+	let data_dir = config.soloist_data_dir();
+	let deadline = Instant::now() + Duration::from_secs(config.start_timeout_seconds);
+	loop {
+		if let Some(status) = child.try_wait().map_err(|e| StartError::Failed(e.to_string()))? {
+			return Err(exit_reason(status, config));
+		}
+		if let Some(address) = read_ws_address(&data_dir) {
+			return Ok((child, address));
+		}
+		if Instant::now() > deadline {
+			let _ = child.kill();
+			return Err(StartError::Failed(
+				"Soloist did not open its WebSocket in time.".into(),
+			));
+		}
+		std::thread::sleep(POLL);
+	}
+}
+
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+	use std::os::windows::process::CommandExt;
+	/// `CREATE_NO_WINDOW`: Soloist is a console program; no black window should appear.
+	const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+	command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
+
+/// Connect to Soloist at the address `find` gives, in a thread of its own, reconnecting when lost.
+///
+/// `report` is called from that thread for everything that happens. On connect the thread asks
+/// for the state and the queue, so the window fills at once.
+pub fn connect<F, R>(find: F, report: R) -> Connection
+where
+	F: Fn() -> Option<SocketAddr> + Send + 'static,
+	R: Fn(Report) + Send + 'static,
+{
+	let (commands, receiver) = channel::<String>();
+	std::thread::spawn(move || {
+		loop {
+			let reason = match find() {
+				Some(address) => match run(address, &receiver, &report) {
+					Ok(()) => return,
+					Err(reason) => reason,
+				},
+				None => "Soloist's WebSocket address is not there yet.".into(),
+			};
+			report(Report::Disconnected(reason));
+			// Commands given while disconnected are stale by the time it reconnects.
+			while receiver.try_recv().is_ok() {}
+			std::thread::sleep(RECONNECT_DELAY);
+		}
+	});
+	Connection { commands }
+}
+
+/// Run one connection until it fails (`Err` with the reason) or the client closes (`Ok`).
+fn run<R: Fn(Report)>(address: SocketAddr, commands: &Receiver<String>, report: &R) -> Result<(), String> {
+	let stream = TcpStream::connect_timeout(&address, Duration::from_secs(3)).map_err(|e| e.to_string())?;
+	let (mut socket, _) =
+		tungstenite::client(format!("ws://{address}/"), stream).map_err(|e| e.to_string())?;
+	socket
+		.get_ref()
+		.set_read_timeout(Some(POLL))
+		.map_err(|e| e.to_string())?;
+	report(Report::Connected);
+	for first in [
+		command("get_state", &[]),
+		command("get_queue", &[("limit", json!(0))]),
+	] {
+		socket
+			.send(tungstenite::Message::text(first))
+			.map_err(|e| e.to_string())?;
+	}
+	loop {
+		loop {
+			match commands.try_recv() {
+				Ok(message) => socket
+					.send(tungstenite::Message::text(message))
+					.map_err(|e| e.to_string())?,
+				Err(TryRecvError::Empty) => break,
+				Err(TryRecvError::Disconnected) => return Ok(()),
+			}
+		}
+		match socket.read() {
+			Ok(tungstenite::Message::Text(text)) => {
+				if let Ok(event) = serde_json::from_str::<Event>(text.as_str()) {
+					report(Report::Event(Box::new(event)));
+				}
+			}
+			Ok(tungstenite::Message::Close(_)) => return Err("Soloist closed the connection.".into()),
+			Ok(_) => {}
+			Err(tungstenite::Error::Io(e))
+				if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+			Err(e) => return Err(e.to_string()),
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn event(text: &str) -> Event {
+		serde_json::from_str(text).unwrap()
+	}
+
+	#[test]
+	fn auth_state_is_read() {
+		assert_eq!(
+			event(r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"Kamar"}"#),
+			Event::AuthState {
+				logged_in: true,
+				is_active: false,
+				device_name: "Kamar".into()
+			}
+		);
+	}
+
+	#[test]
+	fn playback_state_is_read_with_its_item() {
+		let text = r#"{"type":"playback_state","status":"playing","volume":40,"is_active":true,
+			"position":{"position_ms":1000,"timestamp_ms":5000,"speed":1.0},
+			"options":{"shuffle":true,"repeat":"context","playback_speed":1.0,"modes":[]},
+			"item":{"uri":"spotify:track:1","entity_type":"track","decorations":{
+				"identity":{"name":"Lagu"},"creators":[{"decorations":{"identity":{"name":"Penyanyi"}}}],
+				"playback":{"duration_ms":201000}}},
+			"available_actions":[]}"#;
+		let Event::PlaybackState(state) = event(text) else {
+			panic!("not a playback state")
+		};
+		assert_eq!(state.status, "playing");
+		assert_eq!(state.volume, Some(40.0));
+		let item = state.item.unwrap();
+		assert_eq!(item.name(), "Lagu");
+		assert_eq!(item.creators(), "Penyanyi");
+		assert_eq!(item.duration_ms(), Some(201_000));
+		assert_eq!(state.options.unwrap().repeat, "context");
+	}
+
+	#[test]
+	fn creators_may_be_plain_names_or_entities() {
+		let entity = Entity {
+			decorations: json!({"creators": ["A", {"name": "B"}, {"entity": {"decorations": {"identity": {"name": "C"}}}}]}),
+			..Entity::default()
+		};
+		assert_eq!(entity.creators(), "A, B, C");
+	}
+
+	#[test]
+	fn queue_and_errors_are_read() {
+		let Event::QueueChanged { upcoming, previous } = event(
+			r#"{"type":"queue_changed","previous":[],"upcoming":[{"uid":"u","source":"queue",
+				"item":{"uri":"spotify:track:2","entity_type":"track","decorations":{"identity":{"name":"Next"}}}}]}"#,
+		) else {
+			panic!("not a queue")
+		};
+		assert_eq!(previous, []);
+		assert_eq!(upcoming[0].item.as_ref().unwrap().name(), "Next");
+		assert_eq!(
+			event(r#"{"type":"error","message":"nope"}"#),
+			Event::Error {
+				message: "nope".into()
+			}
+		);
+		assert_eq!(event(r#"{"type":"something_new","x":1}"#), Event::Unknown);
+	}
+
+	#[test]
+	fn position_counts_on_from_the_report() {
+		let position = Position {
+			position_ms: 1000.0,
+			timestamp_ms: 5000.0,
+			speed: 1.0,
+		};
+		assert_eq!(position.at(7000.0), 3000);
+		assert_eq!(
+			Position {
+				speed: 0.0,
+				..position
+			}
+			.at(7000.0),
+			1000
+		);
+		assert_eq!(position.at(4000.0), 1000);
+	}
+
+	#[test]
+	fn commands_are_built_as_soloist_expects() {
+		let message: Value = serde_json::from_str(&command("seek", &[("position_ms", json!(5000))])).unwrap();
+		assert_eq!(
+			message,
+			json!({"type": "command", "command": "seek", "position_ms": 5000})
+		);
+	}
+
+	#[test]
+	fn repeat_modes_turn_the_other_mode_off_first() {
+		let names = |mode| {
+			repeat_commands(mode)
+				.iter()
+				.map(|m| {
+					let v: Value = serde_json::from_str(m).unwrap();
+					format!("{}={}", v["command"].as_str().unwrap(), v["enabled"])
+				})
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(
+			names("context"),
+			["set_repeat_track=false", "set_repeat_context=true"]
+		);
+		assert_eq!(
+			names("track"),
+			["set_repeat_context=false", "set_repeat_track=true"]
+		);
+		assert_eq!(
+			names("off"),
+			["set_repeat_track=false", "set_repeat_context=false"]
+		);
+	}
+
+	#[test]
+	fn ws_address_files_are_combined() {
+		assert_eq!(
+			parse_ws_address("127.0.0.1\n", Some("9090\n")),
+			"127.0.0.1:9090".parse().ok()
+		);
+		assert_eq!(
+			parse_ws_address("127.0.0.1:9091", None),
+			"127.0.0.1:9091".parse().ok()
+		);
+		assert_eq!(
+			parse_ws_address("ws://127.0.0.1:9092/", None),
+			"127.0.0.1:9092".parse().ok()
+		);
+		assert_eq!(
+			parse_ws_address("0.0.0.0", Some("9093")),
+			"127.0.0.1:9093".parse().ok()
+		);
+		assert_eq!(parse_ws_address("127.0.0.1", None), None);
+	}
+
+	#[test]
+	fn daemon_arguments_follow_the_settings() {
+		let config = Config {
+			device_name: "Kamar".into(),
+			data_dir: "D:\\data".into(),
+			..Config::default()
+		};
+		assert_eq!(
+			daemon_args(&config, Mode::Daemon),
+			[
+				"--device-name",
+				"Kamar",
+				"--data-dir",
+				"D:\\data",
+				"--ws",
+				"127.0.0.1:0"
+			]
+		);
+		let config = Config {
+			cache_dir: "D:\\cache".into(),
+			cache_size_mb: 50,
+			initial_volume: Some(140),
+			verbose_log: true,
+			..config
+		};
+		assert_eq!(
+			daemon_args(&config, Mode::Daemon),
+			[
+				"--device-name",
+				"Kamar",
+				"--data-dir",
+				"D:\\data",
+				"--cache-dir",
+				"D:\\cache",
+				"--cache-size",
+				"100",
+				"--verbose",
+				"--initial-volume",
+				"100",
+				"--ws",
+				"127.0.0.1:0"
+			]
+		);
+		let pair = daemon_args(&config, Mode::Pair);
+		assert_eq!(pair.last().map(String::as_str), Some("--pair"));
+		assert!(!pair.iter().any(|a| a == "--ws" || a == "--initial-volume"));
+	}
+
+	#[test]
+	fn pairing_explains_a_missing_api_key() {
+		let exe = std::env::current_exe().unwrap().display().to_string();
+		let config = Config {
+			soloist_path: exe,
+			api_key: String::new(),
+			..Config::default()
+		};
+		if std::env::var_os("SOLOIST_API_KEY").is_none() {
+			assert_eq!(pair(&config).unwrap_err(), StartError::NoKey);
+		}
+	}
+
+	#[test]
+	fn start_explains_a_missing_executable() {
+		let config = Config {
+			soloist_path: String::new(),
+			..Config::default()
+		};
+		assert_eq!(start(&config).unwrap_err(), StartError::NotInstalled);
+		assert_eq!(StartError::Failed("x".into()).text(), "x");
+	}
+
+	#[test]
+	fn connection_talks_to_a_websocket_server() {
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let address = listener.local_addr().unwrap();
+		let server = std::thread::spawn(move || {
+			let (stream, _) = listener.accept().unwrap();
+			let mut socket = tungstenite::accept(stream).unwrap();
+			socket
+				.send(tungstenite::Message::text(
+					r#"{"type":"auth_state","logged_in":true}"#,
+				))
+				.unwrap();
+			let mut asked = Vec::new();
+			while asked.len() < 3 {
+				if let tungstenite::Message::Text(text) = socket.read().unwrap() {
+					let v: Value = serde_json::from_str(text.as_str()).unwrap();
+					asked.push(v["command"].as_str().unwrap().to_owned());
+				}
+			}
+			asked
+		});
+		let (reports, received) = channel();
+		let connection = connect(move || Some(address), move |r| reports.send(r).unwrap());
+		connection.send(command("pause", &[]));
+		assert_eq!(received.recv().unwrap(), Report::Connected);
+		assert_eq!(
+			received.recv().unwrap(),
+			Report::Event(Box::new(Event::AuthState {
+				logged_in: true,
+				is_active: false,
+				device_name: String::new()
+			}))
+		);
+		assert_eq!(server.join().unwrap(), ["get_state", "get_queue", "pause"]);
+	}
+}
