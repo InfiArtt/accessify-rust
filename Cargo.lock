@@ -12,7 +12,6 @@ dependencies = [
  "sha2",
  "tungstenite",
  "windows-sys",
- "windows-targets",
 ]
 
 [[package]]

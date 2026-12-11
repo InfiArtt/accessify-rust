@@ -329,6 +329,7 @@ fn settings_change_and_save_at_once() {
 	);
 	assert!(press(&mut app, "right").contains(&Effect::RestartSoloist));
 	press(&mut app, "down");
+	assert_eq!(said(&press(&mut app, "down")), "Soloist");
 	press(&mut app, "down");
 	assert!(press(&mut app, "return").contains(&Effect::InstallSoloist));
 	// Account tab: signing out.
@@ -861,4 +862,55 @@ fn pairing_needs_a_soloist_the_client_started() {
 		"Timed out. Soloist is starting again with the old session."
 	);
 	assert_eq!(said(&app.handle(Event::Notice("hello".into()))), "hello");
+}
+
+fn log(note: crate::soloist::LogNote) -> Event {
+	Event::SoloistLog(note)
+}
+
+#[test]
+fn soloist_log_tells_the_build_and_a_rejected_key() {
+	use crate::soloist::LogNote;
+	let config = Config {
+		soloist_path: "C:\\soloist.exe".into(),
+		api_key: "k".repeat(32),
+		..Config::default()
+	};
+	let mut app = App::new(config, true, Box::new(|| Some("n".repeat(32))), Box::new(|| 0.0));
+	app.start();
+	app.handle(Event::Started(Ok(true)));
+	app.handle(log(LogNote::Version("2.0.0.23".into())));
+	assert_eq!(
+		spoken(&app.handle(log(LogNote::ExpiresIn(89)))),
+		Vec::<String>::new()
+	);
+	let tabs = app.settings_tabs();
+	assert!(
+		tabs[2]
+			.1
+			.iter()
+			.any(|s| s.words() == "Soloist 2.0.0.23, expires in 89 days")
+	);
+	assert!(
+		said(&app.handle(log(LogNote::ExpiresIn(3))))
+			.starts_with("This Soloist build stops working in 3 days.")
+	);
+	// Spotify refuses the key: the app says so and opens the setup on the key step.
+	let effects = app.handle(log(LogNote::LoginFailed("make sure the API key is valid".into())));
+	assert!(said(&effects).starts_with(s::KEY_REJECTED));
+	let menu = app.menu.as_ref().unwrap();
+	assert!(menu.is_setup);
+	assert!(menu.list.rows()[1].starts_with("Step 2, Soloist API key: rejected by Spotify."));
+	assert_eq!(menu.list.current(), Some(1));
+	// A new key clears it.
+	press(&mut app, "down");
+	press(&mut app, "return");
+	assert_eq!(
+		app.menu.as_ref().unwrap().list.rows()[1],
+		"Step 2, Soloist API key: set"
+	);
+	// Other login failures are read as they are.
+	press(&mut app, "escape");
+	let effects = app.handle(log(LogNote::LoginFailed("network down".into())));
+	assert!(said(&effects).starts_with("Soloist could not log in to Spotify: network down"));
 }

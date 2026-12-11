@@ -50,18 +50,24 @@ Soloist restarts by itself when a change needs it.
 
 * **Playback**: announce new songs, volume step, seek step, starting volume.
 * **Interface**: interface sounds, lists wrap around, typing echo, results per search.
-* **Soloist**: device name, output device, cache size, detailed log, update Soloist now, allow Soloist on
-  the home network, pair again.
+* **Soloist**: device name, output device, cache size, detailed log, the build's version and the days
+  it has left, update Soloist now, allow Soloist on the home network, pair again.
+* **Account**: sign in again, sign out, the Soloist API key, and an own Client ID for when the shared
+  one is busy.
 
 ## Output device
 
-Soloist itself always plays on Windows' default output. Accessify can send it elsewhere, for example
-music on headphones while NVDA stays on the speakers: Output device in the now playing bar or in the
-settings lists the devices; Enter on one restarts Soloist there and goes on with the song from where it
-was. This uses the same Windows feature as "App volume and device preferences" (and EarTrumpet), which
-Microsoft does not document, so a future Windows update could break it; Accessify then says so.
-* **Account**: sign in again, sign out, the Soloist API key, and an own Client ID for when the shared
-  one is busy.
+Soloist plays on Windows' default output unless told otherwise, for example music on headphones while
+NVDA stays on the speakers. Output device in the now playing bar or in the settings lists the devices;
+Enter on one restarts Soloist there (Soloist's own `--audio-device` option) and goes on with the song
+from where it was. If the device is gone the next time, Soloist plays on the system default and
+Accessify says so.
+
+## What Soloist's log tells
+
+Accessify follows Soloist's log for what its WebSocket doesn't say. When Spotify refuses the API key,
+it says so and opens the setup on the key step. A week before the build stops working it says that too,
+and the settings show the version and the days left.
 
 ## Keys
 

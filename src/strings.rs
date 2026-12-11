@@ -154,6 +154,34 @@ pub const CACHE_SIZE: &str = "Cache size";
 pub const CACHE_NAMES: [&str; 5] = ["No limit", "500 MB", "1 GB", "2 GB", "5 GB"];
 pub const VERBOSE_LOG: &str = "Detailed Soloist log";
 pub const UPDATE_SOLOIST: &str = "Update Soloist now";
+pub const KEY_REJECTED: &str = "Spotify rejected the Soloist API key, so Soloist can't log in. Check the key on \
+	Spotify's page or create a new one, copy it, and paste it in step 3.";
+
+pub fn login_failed(reason: &str) -> String {
+	format!("Soloist could not log in to Spotify: {reason}")
+}
+
+/// The Soloist build and how long it still runs, for the settings.
+pub fn soloist_build(version: Option<&str>, days_left: Option<u32>) -> String {
+	let version = version.map_or_else(|| "Soloist".to_owned(), |v| format!("Soloist {v}"));
+	match days_left {
+		Some(1) => format!("{version}, expires in 1 day"),
+		Some(days) => format!("{version}, expires in {days} days"),
+		None => version,
+	}
+}
+
+pub fn expires_soon(days: u32) -> String {
+	let when = if days == 1 {
+		"1 day".to_owned()
+	} else {
+		format!("{days} days")
+	};
+	format!(
+		"This Soloist build stops working in {when}. Accessify fetches a new one when it does, or choose \
+	Update Soloist now in Settings."
+	)
+}
 pub const SIGN_IN_AGAIN: &str = "Sign in again";
 pub const SIGN_OUT: &str = "Sign out";
 pub const API_KEY: &str = "Soloist API key";
@@ -194,8 +222,12 @@ pub const SETUP_NOT_INSTALLED: &str = "not installed. Press Enter to download it
 pub const SETUP_INSTALLING: &str = "downloading";
 pub const SETUP_INSTALLED: &str = "installed";
 
-pub fn setup_key(set: bool) -> String {
-	if set {
+pub fn setup_key(set: bool, rejected: bool) -> String {
+	if rejected {
+		"Step 2, Soloist API key: rejected by Spotify. Press Enter to open Spotify's page, check the key or create \
+		a new one, and copy it"
+			.into()
+	} else if set {
 		"Step 2, Soloist API key: set".into()
 	} else {
 		"Step 2, Soloist API key: not set. Press Enter to open Spotify's page, sign in, create a key and copy it".into()
@@ -255,8 +287,10 @@ pub const OUTPUT_DEVICE: &str = "Output device";
 pub const SYSTEM_DEFAULT: &str = "System default";
 pub const DEFAULT_MARK: &str = "Windows default";
 pub const CURRENT_MARK: &str = "current";
-pub const AUDIO_ROUTING_UNAVAILABLE: &str = "This version of Windows doesn't let Accessify choose Soloist's output \
-	device.";
+
+pub fn output_device_failed(name: &str) -> String {
+	format!("Soloist could not start on {name}, so it plays on the system default this time.")
+}
 
 pub fn output_device(name: &str) -> String {
 	format!(

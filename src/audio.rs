@@ -1,17 +1,11 @@
-//! Which speakers or headphones Soloist plays through.
+//! The speakers and headphones Soloist can play through.
 //!
-//! Soloist has no device choice of its own on Windows: it plays on the system's default output.
-//! Windows can send one program to another device ("App volume and device preferences"); the client
-//! uses the same interface as that page (and `EarTrumpet`) to route `soloist.exe`. That interface is
-//! not documented by Microsoft, so a Windows update could change it; failures are reported, not hidden.
+//! Soloist takes the chosen one's endpoint ID with `--audio-device`; this lists them, with the names
+//! Windows shows.
 
 use std::ffi::c_void;
 use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree};
 use windows_sys::core::GUID;
-
-windows_targets::link!("combase.dll" "system" fn RoGetActivationFactory(class: *mut c_void, iid: *const GUID, factory: *mut *mut c_void) -> i32);
-windows_targets::link!("combase.dll" "system" fn WindowsCreateString(source: *const u16, length: u32, string: *mut *mut c_void) -> i32);
-windows_targets::link!("combase.dll" "system" fn WindowsDeleteString(string: *mut c_void) -> i32);
 
 static CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
 static IID_IMM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
@@ -20,12 +14,6 @@ static FRIENDLY_NAME: PropertyKey = PropertyKey {
 	fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
 	pid: 14,
 };
-/// The policy interface since Windows 10 21H2 (build 21390), and before it.
-const POLICY_IIDS: [GUID; 2] = [
-	GUID::from_u128(0xab3d4648_e242_459f_b02f_541c70306324),
-	GUID::from_u128(0x2a59116d_6c4f_45e0_a74f_707e3fef9258),
-];
-const POLICY_CLASS: &str = "Windows.Media.Internal.AudioPolicyConfig";
 /// Positions in the vtables of the COM objects used here.
 const RELEASE: usize = 2;
 const ENUM_AUDIO_ENDPOINTS: usize = 3;
@@ -35,11 +23,10 @@ const COLLECTION_ITEM: usize = 4;
 const DEVICE_OPEN_PROPERTY_STORE: usize = 4;
 const DEVICE_GET_ID: usize = 5;
 const STORE_GET_VALUE: usize = 5;
-const SET_PERSISTED_DEFAULT_AUDIO_ENDPOINT: usize = 25;
-/// `eRender`, `DEVICE_STATE_ACTIVE`, `eConsole` and `eMultimedia`, `CLSCTX_ALL`, `VT_LPWSTR`.
+/// `eRender`, `DEVICE_STATE_ACTIVE`, `eMultimedia`, `CLSCTX_ALL`, `VT_LPWSTR`.
 const RENDER: i32 = 0;
 const ACTIVE: u32 = 1;
-const ROLES: [i32; 2] = [0, 1];
+const MULTIMEDIA: i32 = 1;
 const CLSCTX_ALL: u32 = 23;
 const VT_LPWSTR: u16 = 31;
 
@@ -144,7 +131,7 @@ pub fn output_devices() -> Result<Vec<Device>, String> {
 		if method::<DefaultEndpoint>(enumerator, GET_DEFAULT_AUDIO_ENDPOINT)(
 			enumerator,
 			RENDER,
-			1,
+			MULTIMEDIA,
 			&raw mut default,
 		) >= 0
 		{
@@ -220,74 +207,9 @@ unsafe fn friendly_name(device: *mut c_void) -> Option<String> {
 	}
 }
 
-/// The ID the policy interface wants for an endpoint ID.
-pub fn policy_device_id(endpoint: &str) -> String {
-	format!(r"\\?\SWD#MMDEVAPI#{endpoint}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}")
-}
-
-/// Send process `pid`'s sound to the device `endpoint`, or back to the system default (`None`).
-pub fn route(pid: u32, endpoint: Option<&str>) -> Result<(), String> {
-	type SetPersisted = unsafe extern "system" fn(*mut c_void, u32, i32, i32, *mut c_void) -> i32;
-	let class: Vec<u16> = POLICY_CLASS.encode_utf16().collect();
-	let device: Vec<u16> = endpoint.map_or_default(policy_device_id).encode_utf16().collect();
-	// SAFETY: the strings are created and deleted here; the factory is released; the vtable
-	// position is that of SetPersistedDefaultAudioEndpoint in Windows' audio policy factory.
-	unsafe {
-		CoInitializeEx(std::ptr::null(), 0);
-		let mut class_string = std::ptr::null_mut();
-		check(
-			WindowsCreateString(
-				class.as_ptr(),
-				u32::try_from(class.len()).unwrap_or(0),
-				&raw mut class_string,
-			),
-			"Creating a string",
-		)?;
-		let mut factory = std::ptr::null_mut();
-		let found = POLICY_IIDS.iter().any(|iid| {
-			RoGetActivationFactory(class_string, iid, &raw mut factory) >= 0 && !factory.is_null()
-		});
-		WindowsDeleteString(class_string);
-		if !found {
-			return Err(crate::strings::AUDIO_ROUTING_UNAVAILABLE.into());
-		}
-		let mut device_string = std::ptr::null_mut();
-		if !device.is_empty() {
-			WindowsCreateString(
-				device.as_ptr(),
-				u32::try_from(device.len()).unwrap_or(0),
-				&raw mut device_string,
-			);
-		}
-		let mut result = Ok(());
-		for role in ROLES {
-			let set = method::<SetPersisted>(factory, SET_PERSISTED_DEFAULT_AUDIO_ENDPOINT);
-			if let Err(error) = check(
-				set(factory, pid, RENDER, role, device_string),
-				"Choosing the output device",
-			) {
-				result = Err(error);
-			}
-		}
-		if !device_string.is_null() {
-			WindowsDeleteString(device_string);
-		}
-		release(factory);
-		result
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn endpoint_ids_take_the_policy_form() {
-		assert_eq!(
-			policy_device_id("{0.0.0.00000000}.{abc}"),
-			r"\\?\SWD#MMDEVAPI#{0.0.0.00000000}.{abc}#{e6327cad-dcec-4949-ae8a-991e976a79d2}"
-		);
-	}
 
 	#[test]
 	fn listing_devices_answers() {

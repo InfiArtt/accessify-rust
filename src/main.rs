@@ -86,18 +86,36 @@ struct World {
 }
 
 /// Start Soloist with `config` in this thread, keep the process, and tell the app how it went.
-fn start_and_report(config: &Config, child: &Mutex<Option<Child>>, poster: &Poster) {
-	let result = soloist::start(config).map(|(process, _)| {
-		// Send its sound to the chosen device (or back to the default) before anything plays.
-		let device = (!config.audio_device.is_empty()).then_some(config.audio_device.as_str());
-		if let Err(reason) = audio::route(process.id(), device)
-			&& device.is_some()
-		{
-			poster.post(Event::Notice(reason));
+///
+/// When Soloist won't start on the chosen output device (unplugged, say), it starts on the system
+/// default instead, and the app says so.
+fn start_and_report(config: &Config, child: &Arc<Mutex<Option<Child>>>, poster: &Poster) {
+	let mut result = soloist::start(config);
+	let mut used = config.clone();
+	if matches!(result, Err(soloist::StartError::Failed(_))) && !config.audio_device.is_empty() {
+		used.audio_device.clear();
+		result = soloist::start(&used);
+		if result.is_ok() {
+			poster.post(Event::Notice(s::output_device_failed(&config.audio_device_name)));
 		}
+	}
+	let result = result.map(|(process, _)| {
+		let pid = process.id();
 		if let Ok(mut slot) = child.lock() {
 			*slot = Some(process);
 		}
+		// Follow its log while this Soloist runs, for what its WebSocket doesn't tell.
+		let running = Arc::clone(child);
+		let log_poster = poster.clone();
+		soloist::watch_log(
+			&used,
+			move || {
+				running
+					.lock()
+					.is_ok_and(|slot| slot.as_ref().is_some_and(|p| p.id() == pid))
+			},
+			move |note| log_poster.post(Event::SoloistLog(note)),
+		);
 		true
 	});
 	poster.post(Event::Started(result));

@@ -38,6 +38,8 @@ pub enum Event {
 	/// The output devices, to choose from.
 	AudioDevices(Result<Vec<crate::audio::Device>, String>),
 	Notice(String),
+	/// Something Soloist wrote in its log.
+	SoloistLog(crate::soloist::LogNote),
 }
 
 /// What was playing before Soloist restarted, to go on with.
@@ -284,6 +286,11 @@ pub struct App {
 	resume: Option<Resume>,
 	/// Why Soloist is not there, when it is not.
 	soloist_note: Option<String>,
+	/// The running Soloist's version and days left, from its log.
+	soloist_version: Option<String>,
+	soloist_days_left: Option<u32>,
+	/// Spotify refused the API key at Soloist's last login.
+	key_rejected: bool,
 	signed_in: bool,
 	pairing: bool,
 	/// Soloist was started by the client, so the client can stop it to pair.
@@ -324,6 +331,9 @@ impl App {
 			firewall_ok: None,
 			resume: None,
 			soloist_note: Some(s::CONNECTING.into()),
+			soloist_version: None,
+			soloist_days_left: None,
+			key_rejected: false,
 			signed_in,
 			pairing: false,
 			owns_soloist: false,
@@ -432,6 +442,7 @@ impl App {
 				self.refresh_settings();
 			}
 			Event::SignedIn(Err(reason)) | Event::Notice(reason) => self.out.say(reason),
+			Event::SoloistLog(note) => self.soloist_log(note),
 			Event::Paired(result) => {
 				self.pairing = false;
 				self.out.say(match result {
@@ -1124,7 +1135,7 @@ impl App {
 		let has_key = !self.config.effective_api_key().is_empty();
 		vec![
 			(s::setup_install(install), MenuAction::SetupInstall),
-			(s::setup_key(has_key), MenuAction::SetupKeyPage),
+			(s::setup_key(has_key, self.key_rejected), MenuAction::SetupKeyPage),
 			(s::SETUP_PASTE.into(), MenuAction::SetupPaste),
 			(s::setup_network(self.firewall_ok), MenuAction::SetupNetwork),
 			(s::setup_sign_in(self.signed_in), MenuAction::SetupSignIn),
@@ -1142,7 +1153,7 @@ impl App {
 		let entries = self.setup_entries();
 		let first_open = [
 			!self.installed(),
-			self.config.effective_api_key().is_empty(),
+			self.config.effective_api_key().is_empty() || self.key_rejected,
 			self.config.effective_api_key().is_empty(),
 			self.firewall_ok == Some(false),
 			!self.signed_in,
@@ -1199,6 +1210,7 @@ impl App {
 		self.config.api_key = key;
 		self.save_config();
 		self.out.sound(Sound::Enter);
+		self.key_rejected = false;
 		self.out.say_now(s::KEY_SAVED);
 		self.restart_soloist();
 		self.refresh_setup();
@@ -1242,6 +1254,37 @@ impl App {
 		}
 	}
 
+	/// News from Soloist's log: its build, and a login Spotify refused.
+	fn soloist_log(&mut self, note: crate::soloist::LogNote) {
+		use crate::soloist::LogNote;
+		match note {
+			LogNote::Version(version) => self.soloist_version = Some(version),
+			LogNote::ExpiresIn(days) => {
+				self.soloist_days_left = Some(days);
+				if days <= EXPIRY_WARNING_DAYS {
+					self.out.say(s::expires_soon(days));
+				}
+			}
+			LogNote::LoginFailed(reason) => {
+				let text = if reason.to_lowercase().contains("api key") {
+					self.key_rejected = true;
+					s::KEY_REJECTED.to_owned()
+				} else {
+					s::login_failed(&reason)
+				};
+				self.soloist_note = Some(text.clone());
+				self.out.sound(Sound::Error);
+				self.out.say(text);
+				if self.menu.is_none() && self.settings.is_none() {
+					self.open_setup();
+				} else {
+					self.refresh_setup();
+				}
+			}
+		}
+		self.refresh_settings();
+	}
+
 	fn save_config(&mut self) {
 		self.out.push(Effect::SaveConfig(Box::new(self.config.clone())));
 	}
@@ -1249,7 +1292,8 @@ impl App {
 	// --- Settings ------------------------------------------------------------------------------
 
 	fn settings_tabs(&self) -> Vec<(&'static str, Vec<Setting>)> {
-		settings::tabs(&self.config, self.signed_in)
+		let soloist = s::soloist_build(self.soloist_version.as_deref(), self.soloist_days_left);
+		settings::tabs(&self.config, self.signed_in, &soloist)
 	}
 
 	fn current_setting(&self) -> Option<Setting> {
@@ -1424,6 +1468,7 @@ impl App {
 			Id::ApiKey if !text.is_empty() && text != self.config.api_key => {
 				self.config.api_key = text;
 				self.save_config();
+				self.key_rejected = false;
 				self.out.say_now(s::KEY_SAVED);
 				self.restart_soloist();
 			}
@@ -1890,6 +1935,9 @@ impl App {
 		}
 	}
 }
+
+/// From how many days before a Soloist build stops working the app says so.
+const EXPIRY_WARNING_DAYS: u32 = 7;
 
 const SEARCH_KINDS_LEN: usize = s::SEARCH_KINDS.len();
 

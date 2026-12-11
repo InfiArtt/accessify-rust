@@ -45,6 +45,7 @@ pub enum Id {
 	OutputDevice,
 	CacheSize,
 	VerboseLog,
+	SoloistBuild,
 	UpdateSoloist,
 	AllowNetwork,
 	PairAgain,
@@ -126,7 +127,8 @@ pub const ECHO_MODES: [&str; 4] = ["characters", "words", "both", "off"];
 	clippy::too_many_lines,
 	reason = "the whole table of settings, read best in one place"
 )]
-pub fn tabs(config: &Config, signed_in: bool) -> Vec<(&'static str, Vec<Setting>)> {
+/// `soloist` is the running build's version and days left, in words.
+pub fn tabs(config: &Config, signed_in: bool, soloist: &str) -> Vec<(&'static str, Vec<Setting>)> {
 	let volume_names = INITIAL_VOLUMES
 		.iter()
 		.map(|v| v.map_or_else(|| s::SYSTEM_VOLUME.to_owned(), s::percent))
@@ -276,6 +278,7 @@ pub fn tabs(config: &Config, signed_in: bool) -> Vec<(&'static str, Vec<Setting>
 					},
 				),
 				Setting::new(Id::VerboseLog, s::VERBOSE_LOG, Ctl::Check(config.verbose_log)),
+				Setting::new(Id::SoloistBuild, soloist, Ctl::Info),
 				Setting::new(Id::UpdateSoloist, s::UPDATE_SOLOIST, Ctl::Button),
 				Setting::new(Id::AllowNetwork, s::ALLOW_NETWORK, Ctl::Button),
 				Setting::new(Id::PairAgain, s::LIB_PAIR, Ctl::Button),
@@ -420,7 +423,7 @@ mod tests {
 			api_key: "secret".into(),
 			..Config::default()
 		};
-		let tabs = tabs(&config, false);
+		let tabs = tabs(&config, false, "Soloist");
 		assert_eq!(
 			tabs.iter().map(|t| t.0).collect::<Vec<_>>(),
 			["Playback", "Interface", "Soloist", "Account"]
@@ -452,7 +455,12 @@ mod tests {
 		);
 		assert_eq!(find(&tabs, Id::Account).words(), "Not signed in to Spotify");
 		assert!(tabs[3].1.iter().all(|s| s.id != Id::SignOut));
-		assert!(self::tabs(&config, true)[3].1.iter().any(|s| s.id == Id::SignOut));
+		assert!(
+			self::tabs(&config, true, "Soloist")[3]
+				.1
+				.iter()
+				.any(|s| s.id == Id::SignOut)
+		);
 	}
 
 	#[test]

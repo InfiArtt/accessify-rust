@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 pub const EXIT_EXPIRED: i32 = 10;
 /// How often the connection thread looks for commands to send while it waits for events.
 const POLL: Duration = Duration::from_millis(100);
+/// How often Soloist's log is read for news.
+const LOG_POLL: Duration = Duration::from_millis(500);
 /// How long to wait before connecting again after the connection was lost.
 const RECONNECT_DELAY: Duration = Duration::from_secs(3);
 
@@ -318,6 +320,9 @@ pub fn daemon_args(config: &Config, mode: Mode) -> Vec<String> {
 			if let Some(volume) = config.initial_volume {
 				args.extend(["--initial-volume".to_owned(), volume.min(100).to_string()]);
 			}
+			if !config.audio_device.is_empty() {
+				args.extend(["--audio-device".to_owned(), config.audio_device.clone()]);
+			}
 			args.extend(["--ws".to_owned(), config.ws_address.clone()]);
 		}
 		Mode::Pair => args.push("--pair".to_owned()),
@@ -377,6 +382,77 @@ fn spawn(config: &Config, mode: Mode) -> Result<Child, StartError> {
 	command
 		.spawn()
 		.map_err(|e| StartError::Failed(format!("Soloist could not be started: {e}")))
+}
+
+/// What Soloist's log tells that its WebSocket doesn't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogNote {
+	/// The build's version, "2.0.0.23".
+	Version(String),
+	/// Days until the build stops working.
+	ExpiresIn(u32),
+	/// Soloist could not log in to Spotify, and why ("make sure the API key is valid").
+	LoginFailed(String),
+}
+
+/// What a line of Soloist's log says, if it is one of the lines the app cares about.
+///
+/// Lines look like `2026-12-12 01:53:48.675: client expires in 89 days`.
+pub fn log_note(line: &str) -> Option<LogNote> {
+	let text = line.split_once(": ").map_or(line, |(_, rest)| rest).trim();
+	if let Some(reason) = text.strip_prefix("login failed:") {
+		return Some(LogNote::LoginFailed(reason.trim().to_owned()));
+	}
+	if let Some(rest) = text.strip_prefix("client expires in ") {
+		return rest
+			.split_whitespace()
+			.next()?
+			.parse()
+			.ok()
+			.map(LogNote::ExpiresIn);
+	}
+	let version = text.strip_prefix("soloist ")?.split_whitespace().next()?;
+	version
+		.chars()
+		.all(|c| c.is_ascii_digit() || c == '.')
+		.then(|| LogNote::Version(version.to_owned()))
+}
+
+/// Follow Soloist's log in a thread of its own while `alive` says so, calling `note` for each line
+/// [`log_note`] understands.
+pub fn watch_log<A, N>(config: &Config, alive: A, note: N)
+where
+	A: Fn() -> bool + Send + 'static,
+	N: Fn(LogNote) + Send + 'static,
+{
+	use std::io::{Read, Seek, SeekFrom};
+	let path = config.soloist_data_dir().join("accessify.log");
+	std::thread::spawn(move || {
+		let mut offset = 0;
+		let mut pending = Vec::new();
+		while alive() {
+			if let Ok(mut file) = std::fs::File::open(&path) {
+				// A new Soloist starts a new log.
+				if file.metadata().map_or(0, |m| m.len()) < offset {
+					offset = 0;
+					pending.clear();
+				}
+				if file.seek(SeekFrom::Start(offset)).is_ok()
+					&& let Ok(count) = file.read_to_end(&mut pending)
+				{
+					offset += count as u64;
+				}
+				// Only whole lines; a line still being written is read next time.
+				while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+					let line: Vec<u8> = pending.drain(..=end).collect();
+					if let Some(found) = log_note(&String::from_utf8_lossy(&line)) {
+						note(found);
+					}
+				}
+			}
+			std::thread::sleep(LOG_POLL);
+		}
+	});
 }
 
 /// Why Soloist exited early.
@@ -451,7 +527,7 @@ fn hide_console(_command: &mut Command) {}
 /// Connect to Soloist at the address `find` gives, in a thread of its own, reconnecting when lost.
 ///
 /// `report` is called from that thread for everything that happens. On connect the thread asks
-/// for the state and the queue, so the window fills at once.
+/// whether Soloist is logged in; the app asks for the rest once it is.
 pub fn connect<F, R>(find: F, report: R) -> Connection
 where
 	F: Fn() -> Option<SocketAddr> + Send + 'static,
@@ -682,6 +758,7 @@ mod tests {
 			cache_size_mb: 50,
 			initial_volume: Some(140),
 			verbose_log: true,
+			audio_device: "{0.0.0.00000000}.{abc}".into(),
 			..config
 		};
 		assert_eq!(
@@ -698,13 +775,77 @@ mod tests {
 				"--verbose",
 				"--initial-volume",
 				"100",
+				"--audio-device",
+				"{0.0.0.00000000}.{abc}",
 				"--ws",
 				"127.0.0.1:0"
 			]
 		);
 		let pair = daemon_args(&config, Mode::Pair);
 		assert_eq!(pair.last().map(String::as_str), Some("--pair"));
-		assert!(!pair.iter().any(|a| a == "--ws" || a == "--initial-volume"));
+		assert!(
+			!pair
+				.iter()
+				.any(|a| a == "--ws" || a == "--initial-volume" || a == "--audio-device")
+		);
+	}
+
+	#[test]
+	fn log_lines_tell_version_expiry_and_login_failures() {
+		assert_eq!(
+			log_note(
+				"2026-12-12 01:53:48.675: soloist 2.0.0.23 build 1796990543 (20261211) (g9ed) (windows/x86_64)"
+			),
+			Some(LogNote::Version("2.0.0.23".into()))
+		);
+		assert_eq!(
+			log_note("2026-12-12 01:53:48.677: client expires in 89 days"),
+			Some(LogNote::ExpiresIn(89))
+		);
+		assert_eq!(
+			log_note("2026-12-12 01:46:53.821: login failed: make sure the API key is valid\r\n"),
+			Some(LogNote::LoginFailed("make sure the API key is valid".into()))
+		);
+		assert_eq!(log_note("2026-12-12 01:53:49.005: running"), None);
+		assert_eq!(log_note("2026-12-12 01:53:49.005: soloist is waiting"), None);
+	}
+
+	#[test]
+	fn the_log_is_followed_line_by_line() {
+		use std::io::Write;
+		let dir = std::env::temp_dir().join(format!("accessify-log-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let config = Config {
+			data_dir: dir.display().to_string(),
+			..Config::default()
+		};
+		let mut log = std::fs::File::create(dir.join("accessify.log")).unwrap();
+		write!(
+			log,
+			"1: soloist 2.0.0.23 build 1\n1: running\n1: login failed: no"
+		)
+		.unwrap();
+		let (notes, received) = channel();
+		let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+		let running = std::sync::Arc::clone(&stop);
+		watch_log(
+			&config,
+			move || !running.load(std::sync::atomic::Ordering::Relaxed),
+			move |n| notes.send(n).unwrap(),
+		);
+		let wait = Duration::from_secs(5);
+		assert_eq!(
+			received.recv_timeout(wait).unwrap(),
+			LogNote::Version("2.0.0.23".into())
+		);
+		writeln!(log, " key").unwrap();
+		assert_eq!(
+			received.recv_timeout(wait).unwrap(),
+			LogNote::LoginFailed("no key".into())
+		);
+		stop.store(true, std::sync::atomic::Ordering::Relaxed);
+		drop(log);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]
