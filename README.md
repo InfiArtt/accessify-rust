@@ -33,12 +33,12 @@ Setup stays in the library to come back to.
 
 F6 and Shift+F6 move between them; Control+1 to Control+4 jump to one.
 
-* **Library**: Search, Liked Songs, Albums, Podcasts, Artists, your playlists, then Setup, Pair the
-  device again, Settings and Keyboard help.
+* **Library**: Search, Liked Songs, Playlists, Albums, Podcasts, Artists, then Setup, Pair the device
+  again, Settings and Keyboard help.
 * **Main**: what you opened. In the search, Tab moves between the search field, the search type and the
   results.
 * **Now playing bar**: what plays, Previous, Play or Pause, Next, Position, Volume, Shuffle, Repeat,
-  Active device, Output device and Queue. Tab, Up and Down move; Left and Right change; Enter or Space
+  Active device, Output device, Audio quality and Queue. Tab, Up and Down move; Left and Right change; Enter or Space
   presses.
 * **Queue panel**: the songs up next, opened and closed with Control+E. Enter plays a song now.
 
@@ -52,11 +52,12 @@ Right change a value; Enter presses a button or edits text. Every change is save
 Soloist restarts by itself when a change needs it.
 
 * **Playback**: announce new songs, volume step, seek step, starting volume.
-* **Interface**: interface sounds, lists wrap around, typing echo, results per search.
+* **Interface**: interface sounds, lists wrap around, media keys, typing echo, results per search.
 * **Soloist**: device name, output device, cache size, detailed log, the build's version and the days
   it has left, update Soloist now, allow Soloist on the home network, pair again.
 * **Account**: sign in again, sign out, the Soloist API key, and an own Client ID for when the shared
   one is busy.
+* **About**: Accessify's version, the changelog, and updates.
 
 ## Output device
 
@@ -77,9 +78,21 @@ build.
 
 At start Accessify asks GitHub whether a newer version is out. If one is, it says so and offers
 Update now, What's new and Later. Update now downloads the release, checks it against the checksum
-GitHub gives, puts the new files in place and starts the new version. Settings, Interface tab: check
-for updates at start (on by default), and Check for updates now, which turns into Update to Accessify
-<version> once one is known.
+GitHub gives, puts the new files in place and starts the new version. Settings, About tab: the version,
+the changelog, check for updates at start (on by default), and Check for updates now, which turns into
+Update to Accessify <version> once one is known.
+
+## Media keys and volume
+
+The keyboard's Play/Pause, Next, Previous and Stop keys control Accessify from any window, as in
+Spotify's app (Settings, Interface tab, turns this off). Soloist starts at the volume it had last,
+unless a starting volume is chosen in Settings, Playback tab.
+
+## Audio quality
+
+Audio quality in the now playing bar says what Soloist streams: codec, bitrate and sample rate. Soloist
+writes them in its log only when its detailed log is on; Enter on Audio quality turns that on. The
+quality itself is chosen in the Spotify app on the phone (Settings, Audio quality, Spotify Connect).
 
 ## Keys
 

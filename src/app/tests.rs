@@ -124,7 +124,6 @@ fn start_greets_and_loads_the_library() {
 	let mut app = App::new(config, true, Box::new(|| None), Box::new(|| 0.0));
 	let effects = app.start();
 	assert_eq!(said(&effects), "Accessify. Library. Search, 1 of 10");
-	assert!(effects.contains(&Effect::LoadLibrary));
 	assert!(effects.contains(&Effect::Title("Accessify".into())));
 }
 
@@ -136,7 +135,6 @@ fn signed_out_offers_sign_in() {
 	};
 	let mut app = App::new(config, false, Box::new(|| None), Box::new(|| 0.0));
 	let effects = app.start();
-	assert!(!effects.contains(&Effect::LoadLibrary));
 	// The setup opens on the first step not done: signing in.
 	assert!(said(&effects).ends_with(
 		"Setup. Step 5, Spotify sign-in: not signed in. Press Enter to sign in in the browser, 5 of 7"
@@ -147,12 +145,12 @@ fn signed_out_offers_sign_in() {
 		press(&mut app, "up");
 	}
 	let effects = press(&mut app, "up");
-	assert_eq!(said(&effects), "Sign in to Spotify, 6 of 10");
+	assert_eq!(said(&effects), "Sign in to Spotify, 7 of 11");
 	let effects = press(&mut app, "return");
 	assert!(effects.contains(&Effect::SignIn));
 	let effects = app.handle(Event::SignedIn(Ok(())));
-	assert!(effects.contains(&Effect::LoadLibrary));
 	assert_eq!(spoken(&effects), [s::SIGNED_IN]);
+	assert_eq!(app.library.rows().len(), 10);
 }
 
 fn saved_config(effects: &[Effect]) -> Option<Config> {
@@ -288,7 +286,7 @@ fn settings_change_and_save_at_once() {
 	let mut app = app();
 	let effects = press(&mut app, "ctrl+p");
 	assert!(
-		said(&effects).starts_with("Settings. Playback tab, 1 of 4. Announce new songs, check box, checked.")
+		said(&effects).starts_with("Settings. Playback tab, 1 of 5. Announce new songs, check box, checked.")
 	);
 	let effects = press(&mut app, "space");
 	assert!(!saved_config(&effects).unwrap().announce_tracks);
@@ -300,11 +298,11 @@ fn settings_change_and_save_at_once() {
 	assert!(press(&mut app, "home").contains(&Effect::Sound(Sound::Edge)) || app.config.volume_step == 1);
 	assert_eq!(
 		said(&press(&mut app, "ctrl+tab")),
-		"Interface tab, 2 of 4. Interface sounds, check box, checked"
+		"Interface tab, 2 of 5. Interface sounds, check box, checked"
 	);
 	assert_eq!(
 		said(&press(&mut app, "ctrl+shift+tab")),
-		"Playback tab, 1 of 4. Announce new songs, check box, not checked"
+		"Playback tab, 1 of 5. Announce new songs, check box, not checked"
 	);
 	press(&mut app, "ctrl+tab");
 	press(&mut app, "ctrl+tab");
@@ -347,6 +345,7 @@ fn settings_change_and_save_at_once() {
 fn a_new_client_id_signs_out_and_a_secret_key_is_never_read() {
 	let mut app = app();
 	press(&mut app, "ctrl+p");
+	press(&mut app, "ctrl+shift+tab");
 	press(&mut app, "ctrl+shift+tab");
 	// Up from the first control goes round to the last.
 	assert_eq!(
@@ -394,13 +393,28 @@ fn f6_goes_round_the_panes() {
 #[test]
 fn the_library_lists_playlists_and_opens_them() {
 	let mut app = app();
-	app.handle(Event::Library(Ok(vec![playlist("Chill"), playlist("Run")])));
 	press(&mut app, "end");
-	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 11");
+	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 10");
+	// The playlists are a list of their own, as the albums are.
 	press(&mut app, "home");
-	for _ in 0..5 {
-		press(&mut app, "down");
-	}
+	press(&mut app, "down");
+	assert_eq!(said(&press(&mut app, "down")), "Playlists, 3 of 10");
+	let effects = press(&mut app, "return");
+	let (request, source, _) = load_request(&effects);
+	assert_eq!(
+		source,
+		Source::Path {
+			path: "me/playlists".into(),
+			context: None
+		}
+	);
+	app.handle(Event::Loaded {
+		request,
+		result: Ok(Page {
+			items: vec![playlist("Chill"), playlist("Run")],
+			next_offset: None,
+		}),
+	});
 	let effects = press(&mut app, "return");
 	assert_eq!(said(&effects), "Chill. Loading");
 	let (request, source, offset) = load_request(&effects);
@@ -441,6 +455,7 @@ fn the_library_lists_playlists_and_opens_them() {
 		}),
 	});
 	assert_eq!(said(&effects), "Three by Singer, 3:00, 3 of 3");
+	assert!(said(&press(&mut app, "alt+left")).starts_with("Playlists."));
 	assert_eq!(said(&press(&mut app, "alt+left")), "Search. Search, edit, blank");
 	assert_eq!(said(&press(&mut app, "alt+left")), s::NOTHING_BEFORE);
 }
@@ -450,9 +465,10 @@ fn library_entries_open_saved_lists() {
 	let mut app = app();
 	for (row, path) in [
 		(1, "me/tracks"),
-		(2, "me/albums"),
-		(3, "me/shows"),
-		(4, "me/following"),
+		(2, "me/playlists"),
+		(3, "me/albums"),
+		(4, "me/shows"),
+		(5, "me/following"),
 	] {
 		app.pane = Pane::Library;
 		app.library.select(row);
@@ -465,11 +481,6 @@ fn library_entries_open_saved_lists() {
 			}
 		);
 	}
-	app.pane = Pane::Library;
-	app.library.select(5);
-	assert_eq!(said(&press(&mut app, "return")), s::LIB_LOADING_PLAYLISTS);
-	app.handle(Event::Library(Err("offline".into())));
-	assert_eq!(app.library.rows()[5], "Couldn't load: offline");
 }
 
 #[test]
@@ -511,7 +522,6 @@ fn searching_types_tabs_and_loads_results() {
 	let effects = press(&mut app, "return");
 	assert_eq!(soloist_commands(&effects), ["play"]);
 	// Searching again from elsewhere comes back to the same search view.
-	app.handle(Event::Library(Ok(vec![playlist("Chill")])));
 	press(&mut app, "shift+enter");
 	assert_eq!(app.views.len(), 1);
 	app.views.push(View::new("Other", None, false));
@@ -635,6 +645,10 @@ fn the_now_playing_bar_reads_and_changes_its_controls() {
 		"Output device: System default, button"
 	);
 	assert!(press(&mut app, "return").contains(&Effect::ListAudioDevices));
+	assert_eq!(
+		said(&press(&mut app, "down")),
+		format!("{}: {}", s::QUALITY, s::QUALITY_OFF)
+	);
 	assert_eq!(said(&press(&mut app, "down")), "Queue, button");
 	assert_eq!(
 		said(&press(&mut app, "down")),
@@ -983,7 +997,7 @@ fn a_newer_accessify_is_offered_and_installed() {
 fn updates_are_checked_from_the_settings() {
 	let mut app = app();
 	let tabs = app.settings_tabs();
-	let button = tabs[1].1.iter().find(|s| s.id == Id::UpdateApp).unwrap();
+	let button = tabs[4].1.iter().find(|s| s.id == Id::UpdateApp).unwrap();
 	assert_eq!(
 		button.words(),
 		format!(
@@ -1018,7 +1032,7 @@ fn updates_are_checked_from_the_settings() {
 	assert!(said(&effects).starts_with("Accessify 9.0.0 is available."));
 	assert!(app.settings.is_some());
 	let tabs = app.settings_tabs();
-	assert!(tabs[1].1.iter().any(|s| s.label == "Update to Accessify 9.0.0"));
+	assert!(tabs[4].1.iter().any(|s| s.label == "Update to Accessify 9.0.0"));
 	app.update_app();
 	assert!(
 		app.take()
@@ -1027,4 +1041,77 @@ fn updates_are_checked_from_the_settings() {
 	// Pressing again while it downloads does nothing more.
 	app.update_app();
 	assert_eq!(app.take(), Vec::new());
+}
+
+#[test]
+fn the_audio_quality_comes_from_soloists_log() {
+	use crate::soloist::LogNote;
+	let mut app = app();
+	app.handle(Event::Started(Ok(true)));
+	playing(&mut app);
+	app.go_to_pane(Pane::Player);
+	app.control = CONTROLS.iter().position(|c| *c == Control::Quality).unwrap();
+	app.take();
+	// Off: Enter turns Soloist's detailed log on, and the song goes on after the restart.
+	let effects = press(&mut app, "return");
+	assert!(saved_config(&effects).unwrap().verbose_log);
+	assert!(effects.contains(&Effect::RestartSoloist));
+	assert_eq!(said(&effects), s::QUALITY_TURNED_ON);
+	assert!(app.resume.is_some());
+	assert_eq!(
+		said(&press(&mut app, "return")),
+		format!("{}: {}", s::QUALITY, s::QUALITY_WAITING)
+	);
+	app.handle(log(LogNote::Codec("flac".into())));
+	app.handle(log(LogNote::Bitrate(1_411_200)));
+	app.handle(log(LogNote::SampleRate(44_100)));
+	assert_eq!(
+		said(&press(&mut app, "return")),
+		"Audio quality: FLAC, 1,412 kbps, 44.1 kHz"
+	);
+	app.handle(log(LogNote::SampleRate(48_000)));
+	assert!(said(&press(&mut app, "return")).ends_with("48 kHz"));
+}
+
+#[test]
+fn the_volume_is_kept_for_the_next_start() {
+	let mut app = app();
+	let volume = |volume| Event::Soloist(Report::Event(Box::new(SoloistEvent::VolumeChanged { volume })));
+	let effects = app.handle(volume(62.4));
+	assert!(effects.contains(&Effect::RememberVolume(62)));
+	assert_eq!(app.config.last_volume, Some(62));
+	// The same volume again is not saved again.
+	assert!(
+		!app.handle(volume(62.0))
+			.iter()
+			.any(|e| matches!(e, Effect::RememberVolume(_)))
+	);
+}
+
+#[test]
+fn media_keys_work_whatever_is_open() {
+	use crate::keys::MediaKey;
+	let mut app = app();
+	playing(&mut app);
+	press(&mut app, "ctrl+p");
+	let effects = app.handle(Event::Media(MediaKey::Next));
+	assert_eq!(soloist_commands(&effects), ["skip_next"]);
+	assert_eq!(
+		soloist_commands(&app.handle(Event::Media(MediaKey::Previous))),
+		["skip_prev"]
+	);
+	let effects = app.handle(Event::Media(MediaKey::Stop));
+	assert_eq!(soloist_commands(&effects), ["pause"]);
+	assert_eq!(said(&effects), s::STOP_DONE);
+	let effects = app.handle(Event::Media(MediaKey::PlayPause));
+	assert_eq!(soloist_commands(&effects), ["play"]);
+	assert!(app.settings.is_some());
+	// Turning them off in the settings gives them back to Windows.
+	press(&mut app, "ctrl+tab");
+	press(&mut app, "down");
+	assert_eq!(
+		said(&press(&mut app, "down")),
+		"Media keys control Accessify from any window, check box, checked"
+	);
+	assert!(press(&mut app, "space").contains(&Effect::MediaKeys(false)));
 }

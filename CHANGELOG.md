@@ -4,6 +4,20 @@ Each version gets a `## Version <version>` section; pushing a new version in `Ca
 publishes it as a GitHub release with that section as its notes. Changes not released yet go under
 `## Unreleased`.
 
+## Version 0.2.0
+
+* The library is tidier: your playlists are under Playlists, as your albums are under Albums, instead of
+  all being listed in the library itself.
+* The keyboard's media keys (Play/Pause, Next, Previous and Stop) control Accessify from any window, as
+  in Spotify's app. Settings, Interface tab, turns this off.
+* Soloist starts at the volume it had last, instead of quietly again. A starting volume chosen in
+  Settings, Playback tab, still wins.
+* Audio quality in the now playing bar: the codec, bitrate and sample rate Soloist streams, such as
+  "FLAC, 1,412 kbps, 44.1 kHz". Soloist reports them only with its detailed log on; Enter on Audio
+  quality turns it on, and the song goes on after Soloist restarts.
+* A new About tab in the settings: Accessify's version and who made it, the changelog to read change
+  by change, and the update settings, which moved here from the Interface tab.
+
 ## Version 0.1.0
 
 The first release.

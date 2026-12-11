@@ -1,7 +1,7 @@
 //! The app: four panes drawn by speech alone, as in Delta. No Windows controls; every key comes here,
 //! and everything the user hears goes out as an [`Effect`].
 //!
-//! Panes, in F6 order: the library (Search, Liked Songs, playlists...), the main view (what was opened),
+//! Panes, in F6 order: the library (Search, Liked Songs, Playlists...), the main view (what was opened),
 //! the now playing bar (Previous, Play, Next, Position, Volume...), and the queue panel when it is open.
 
 use crate::config::Config;
@@ -29,7 +29,6 @@ pub enum Event {
 		request: u64,
 		result: Result<Page, String>,
 	},
-	Library(Result<Vec<Item>, String>),
 	SignedIn(Result<(), String>),
 	Paired(Result<(), StartError>),
 	/// Whether the firewall lets phones on the home network reach Soloist.
@@ -38,6 +37,8 @@ pub enum Event {
 	/// The output devices, to choose from.
 	AudioDevices(Result<Vec<crate::audio::Device>, String>),
 	Notice(String),
+	/// A media key of the keyboard, pressed in any window.
+	Media(crate::keys::MediaKey),
 	/// GitHub's answer about a newer Accessify; `manual` when the user asked.
 	UpdateChecked {
 		result: Result<Option<crate::updater::Release>, String>,
@@ -95,12 +96,10 @@ impl Pane {
 enum LibEntry {
 	Search,
 	Liked,
+	Playlists,
 	Albums,
 	Podcasts,
 	Artists,
-	Playlist(Box<Item>),
-	/// The playlists are loading or failed; the text says which.
-	Note(String),
 	SignIn,
 	Setup,
 	Pair,
@@ -212,10 +211,11 @@ enum Control {
 	Repeat,
 	Device,
 	Output,
+	Quality,
 	Queue,
 }
 
-const CONTROLS: [Control; 11] = [
+const CONTROLS: [Control; 12] = [
 	Control::NowPlaying,
 	Control::Previous,
 	Control::PlayPause,
@@ -226,6 +226,7 @@ const CONTROLS: [Control; 11] = [
 	Control::Repeat,
 	Control::Device,
 	Control::Output,
+	Control::Quality,
 	Control::Queue,
 ];
 
@@ -277,8 +278,6 @@ pub struct App {
 	queue_open: bool,
 	library: ListBox,
 	library_entries: Vec<LibEntry>,
-	/// The user's playlists: `None` while loading or signed out.
-	playlists: Option<Result<Vec<Item>, String>>,
 	views: Vec<View>,
 	search: TextField,
 	search_kind: usize,
@@ -302,6 +301,10 @@ pub struct App {
 	soloist_days_left: Option<u32>,
 	/// Spotify refused the API key at Soloist's last login.
 	key_rejected: bool,
+	/// What Soloist streams, from its log.
+	codec: Option<String>,
+	bitrate: Option<u32>,
+	sample_rate: Option<u32>,
 	/// The build expires soon: fetch the new one once nothing plays. Done at most once a run.
 	soloist_update_due: bool,
 	soloist_auto_updated: bool,
@@ -332,7 +335,6 @@ impl App {
 			queue_open: false,
 			library: ListBox::default(),
 			library_entries: Vec::new(),
-			playlists: None,
 			views: vec![View::new(s::LIB_SEARCH, None, true)],
 			search: TextField::default(),
 			search_kind: 0,
@@ -351,6 +353,9 @@ impl App {
 			soloist_version: None,
 			soloist_days_left: None,
 			key_rejected: false,
+			codec: None,
+			bitrate: None,
+			sample_rate: None,
 			soloist_update_due: false,
 			soloist_auto_updated: false,
 			update: None,
@@ -376,9 +381,7 @@ impl App {
 			s::PANE_LIBRARY,
 			self.library.describe()
 		));
-		if self.signed_in {
-			self.out.push(Effect::LoadLibrary);
-		} else {
+		if !self.signed_in {
 			self.open_setup();
 		}
 		if self.config.check_for_updates {
@@ -395,6 +398,7 @@ impl App {
 	pub fn handle(&mut self, event: Event) -> Vec<Effect> {
 		match event {
 			Event::Key(key) => self.key(&key),
+			Event::Media(key) => self.media_key(key),
 			Event::Soloist(report) => self.soloist_report(report),
 			Event::Started(Ok(owned)) => {
 				self.owns_soloist = owned;
@@ -449,19 +453,10 @@ impl App {
 				self.refresh_setup();
 			}
 			Event::Loaded { request, result } => self.loaded(request, result),
-			Event::Library(result) => {
-				if let Err(reason) = &result {
-					self.out.say(s::failed(reason));
-				}
-				self.playlists = Some(result);
-				self.rebuild_library();
-			}
 			Event::SignedIn(Ok(())) => {
 				self.signed_in = true;
 				self.out.say(s::SIGNED_IN);
-				self.playlists = None;
 				self.rebuild_library();
-				self.out.push(Effect::LoadLibrary);
 				self.refresh_setup();
 				self.refresh_settings();
 			}
@@ -495,20 +490,11 @@ impl App {
 		let mut entries = vec![
 			LibEntry::Search,
 			LibEntry::Liked,
+			LibEntry::Playlists,
 			LibEntry::Albums,
 			LibEntry::Podcasts,
 			LibEntry::Artists,
 		];
-		match &self.playlists {
-			Some(Ok(list)) => entries.extend(
-				list.iter()
-					.cloned()
-					.map(|item| LibEntry::Playlist(Box::new(item))),
-			),
-			Some(Err(reason)) => entries.push(LibEntry::Note(s::failed(reason))),
-			None if self.signed_in => entries.push(LibEntry::Note(s::LIB_LOADING_PLAYLISTS.into())),
-			None => {}
-		}
 		if !self.signed_in {
 			entries.push(LibEntry::SignIn);
 		}
@@ -542,17 +528,10 @@ impl App {
 				return;
 			}
 			LibEntry::Liked => path(s::LIB_LIKED, "me/tracks"),
+			LibEntry::Playlists => path(s::LIB_PLAYLISTS, "me/playlists"),
 			LibEntry::Albums => path(s::LIB_ALBUMS, "me/albums"),
 			LibEntry::Podcasts => path(s::LIB_PODCASTS, "me/shows"),
 			LibEntry::Artists => path(s::LIB_ARTISTS, "me/following"),
-			LibEntry::Playlist(item) => {
-				self.open_item(&item);
-				return;
-			}
-			LibEntry::Note(text) => {
-				self.out.say_now(text);
-				return;
-			}
 			LibEntry::SignIn => {
 				self.sign_in();
 				return;
@@ -937,6 +916,15 @@ impl App {
 		self.open_menu(s::LIB_HELP, entries);
 	}
 
+	/// The changelog, a row per change, over the settings.
+	fn open_changelog(&mut self) {
+		let entries = crate::updater::changelog_rows(crate::updater::CHANGELOG)
+			.into_iter()
+			.map(|row| (row, MenuAction::Read))
+			.collect();
+		self.open_menu(s::CHANGELOG_TITLE, entries);
+	}
+
 	fn open_menu(&mut self, title: &str, entries: Vec<(String, MenuAction)>) {
 		let (labels, actions): (Vec<String>, Vec<MenuAction>) = entries.into_iter().unzip();
 		let list = ListBox::new(labels);
@@ -1018,6 +1006,18 @@ impl App {
 		self.config.audio_device = id;
 		self.config.audio_device_name.clone_from(&name);
 		self.save_config();
+		self.keep_playing_after_restart();
+		self.out.say_now(s::output_changed(if name.is_empty() {
+			s::SYSTEM_DEFAULT
+		} else {
+			&name
+		}));
+		self.restart_soloist();
+		self.refresh_settings();
+	}
+
+	/// Soloist is about to restart: note what plays and where, to go on with it afterwards.
+	fn keep_playing_after_restart(&mut self) {
 		if let Some(item) = self.playback.item.as_ref().filter(|_| self.playback.is_playing()) {
 			self.resume = Some(Resume {
 				uri: item.uri.clone(),
@@ -1030,13 +1030,6 @@ impl App {
 				armed: false,
 			});
 		}
-		self.out.say_now(s::output_changed(if name.is_empty() {
-			s::SYSTEM_DEFAULT
-		} else {
-			&name
-		}));
-		self.restart_soloist();
-		self.refresh_settings();
 	}
 
 	/// Once the restarted Soloist is signed in to Spotify again, play what was playing.
@@ -1299,6 +1292,9 @@ impl App {
 		use crate::soloist::LogNote;
 		match note {
 			LogNote::Version(version) => self.soloist_version = Some(version),
+			LogNote::Codec(codec) => self.codec = Some(codec),
+			LogNote::Bitrate(bits) => self.bitrate = Some(bits),
+			LogNote::SampleRate(hertz) => self.sample_rate = Some(hertz),
 			LogNote::ExpiresIn(days) => {
 				self.soloist_days_left = Some(days);
 				if days <= SOLOIST_UPDATE_DAYS && !self.soloist_auto_updated {
@@ -1325,6 +1321,50 @@ impl App {
 				}
 			}
 		}
+		self.refresh_settings();
+	}
+
+	/// Keep Soloist's volume, so the next start begins where this one ended.
+	fn remember_volume(&mut self) {
+		let Some(volume) = self.playback.volume else {
+			return;
+		};
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "clamped to 0..=100"
+		)]
+		let volume = volume.round().clamp(0.0, 100.0) as u8;
+		if self.config.last_volume != Some(volume) {
+			self.config.last_volume = Some(volume);
+			self.out.push(Effect::RememberVolume(volume));
+		}
+	}
+
+	/// What Soloist streams, or why it isn't known.
+	fn quality_words(&self) -> String {
+		let known = s::quality(self.codec.as_deref(), self.bitrate, self.sample_rate);
+		if !known.is_empty() {
+			known
+		} else if self.config.verbose_log {
+			s::QUALITY_WAITING.into()
+		} else {
+			s::QUALITY_OFF.into()
+		}
+	}
+
+	/// Enter on Audio quality: say it, or turn on the detailed log Soloist reports it in.
+	fn report_quality(&mut self) {
+		if self.config.verbose_log {
+			self.out
+				.say_now(format!("{}: {}", s::QUALITY, self.quality_words()));
+			return;
+		}
+		self.config.verbose_log = true;
+		self.save_config();
+		self.keep_playing_after_restart();
+		self.out.say_now(s::QUALITY_TURNED_ON);
+		self.restart_soloist();
 		self.refresh_settings();
 	}
 
@@ -1555,6 +1595,9 @@ impl App {
 			}
 			applied => {
 				self.save_config();
+				if setting.id == Id::MediaKeys {
+					self.out.push(Effect::MediaKeys(self.config.media_keys));
+				}
 				if applied == Applied::Restart {
 					self.restart_soloist();
 				}
@@ -1569,13 +1612,13 @@ impl App {
 		match id {
 			Id::UpdateSoloist => self.install_soloist(),
 			Id::UpdateApp => self.update_app(),
+			Id::Changelog => self.open_changelog(),
 			Id::AllowNetwork => self.allow_network(),
 			Id::OutputDevice => self.choose_output(),
 			Id::PairAgain => self.pair(),
 			Id::SignIn => self.sign_in(),
 			Id::SignOut => {
 				self.signed_in = false;
-				self.playlists = None;
 				self.out.push(Effect::SignOut);
 				self.rebuild_library();
 				self.refresh_settings();
@@ -1608,7 +1651,6 @@ impl App {
 				self.save_config();
 				// Tokens belong to their Client ID: sign in again with the new one.
 				self.signed_in = false;
-				self.playlists = None;
 				self.out.push(Effect::SignOut);
 				self.rebuild_library();
 				self.refresh_settings();
@@ -1676,6 +1718,7 @@ impl App {
 				s::output_device(&self.config.audio_device_name),
 				s::BUTTON
 			),
+			Control::Quality => format!("{}: {}", s::QUALITY, self.quality_words()),
 			Control::Queue => format!("{}, {}", s::QUEUE, s::BUTTON),
 		}
 	}
@@ -1747,6 +1790,7 @@ impl App {
 			Control::Repeat => self.cycle_repeat(1),
 			Control::Device => self.toggle_device(),
 			Control::Output => self.choose_output(),
+			Control::Quality => self.report_quality(),
 			Control::Queue => self.toggle_queue(),
 		}
 	}
@@ -1948,6 +1992,23 @@ impl App {
 		}
 	}
 
+	/// A media key: works whatever is open, and from any window.
+	fn media_key(&mut self, key: crate::keys::MediaKey) {
+		use crate::keys::MediaKey;
+		match key {
+			MediaKey::PlayPause => self.play_pause(),
+			MediaKey::Next => self.soloist(command("skip_next", &[])),
+			MediaKey::Previous => self.soloist(command("skip_prev", &[])),
+			MediaKey::Stop => {
+				if self.playback.is_playing() {
+					self.soloist(command("pause", &[]));
+					self.playback.status = "paused".into();
+				}
+				self.out.say_now(s::STOP_DONE);
+			}
+		}
+	}
+
 	fn library_key(&mut self, key: &KeyEvent) -> bool {
 		let mut out = Out::default();
 		let result = self.library.key(key, self.config.wrap_lists, &mut out);
@@ -2062,7 +2123,8 @@ impl App {
 			}
 			Change::Refused(text) => self.out.say(text),
 			Change::Queue => self.refresh_queue(),
-			Change::Status | Change::Volume | Change::Options | Change::Nothing => {}
+			Change::Volume => self.remember_volume(),
+			Change::Status | Change::Options | Change::Nothing => {}
 		}
 		self.update_soloist_when_quiet();
 	}
@@ -2079,11 +2141,10 @@ fn library_row(entry: &LibEntry) -> String {
 	match entry {
 		LibEntry::Search => s::LIB_SEARCH.into(),
 		LibEntry::Liked => s::LIB_LIKED.into(),
+		LibEntry::Playlists => s::LIB_PLAYLISTS.into(),
 		LibEntry::Albums => s::LIB_ALBUMS.into(),
 		LibEntry::Podcasts => s::LIB_PODCASTS.into(),
 		LibEntry::Artists => s::LIB_ARTISTS.into(),
-		LibEntry::Playlist(item) => item.row(),
-		LibEntry::Note(text) => text.clone(),
 		LibEntry::SignIn => s::LIB_SIGN_IN.into(),
 		LibEntry::Setup => s::LIB_SETUP.into(),
 		LibEntry::Pair => s::LIB_PAIR.into(),

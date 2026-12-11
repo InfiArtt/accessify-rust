@@ -24,6 +24,8 @@ pub struct Config {
 	pub cache_size_mb: u32,
 	/// The volume Soloist starts at, 0 to 100. Empty (null): the system's current volume.
 	pub initial_volume: Option<u8>,
+	/// The volume Soloist had last, to start with when `initial_volume` is `None`.
+	pub last_volume: Option<u8>,
 	/// Let Soloist write detailed logs to `accessify.log` in its data directory.
 	pub verbose_log: bool,
 	/// The output device Soloist plays on (a Windows endpoint ID). Empty: the system's default.
@@ -46,6 +48,8 @@ pub struct Config {
 	pub announce_tracks: bool,
 	/// Play the short interface sounds (moving, edges, opening, closing).
 	pub ui_sounds: bool,
+	/// The keyboard's media keys control Accessify from any window.
+	pub media_keys: bool,
 	/// Ask GitHub for a newer Accessify at start.
 	pub check_for_updates: bool,
 	/// Let the arrows go round from the last item to the first and back.
@@ -72,6 +76,7 @@ impl Default for Config {
 			cache_dir: String::new(),
 			cache_size_mb: 0,
 			initial_volume: None,
+			last_volume: None,
 			verbose_log: false,
 			audio_device: String::new(),
 			audio_device_name: String::new(),
@@ -84,6 +89,7 @@ impl Default for Config {
 			announce_tracks: true,
 			ui_sounds: true,
 			check_for_updates: true,
+			media_keys: true,
 			wrap_lists: false,
 			typing_echo: "characters".into(),
 			volume_step: 5,

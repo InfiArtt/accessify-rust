@@ -135,6 +135,37 @@ pub fn plain_notes(notes: &str) -> String {
 	lines.join(". ").replace("..", ".")
 }
 
+/// This build's changelog, as it was when it was built.
+pub const CHANGELOG: &str = include_str!("../CHANGELOG.md");
+
+/// A changelog as rows to read one by one: "Version 0.2.0", then each change, newest version first.
+/// The introduction before the first version is left out, and a change written over several lines
+/// is one row.
+pub fn changelog_rows(text: &str) -> Vec<String> {
+	let mut rows: Vec<String> = Vec::new();
+	let mut started = false;
+	let mut in_item = false;
+	for line in text.lines() {
+		let trimmed = line.trim();
+		if let Some(heading) = trimmed.strip_prefix("## ") {
+			started = true;
+			in_item = false;
+			rows.push(heading.trim().to_owned());
+		} else if !started || trimmed.is_empty() {
+			in_item = false;
+		} else if let Some(item) = trimmed.strip_prefix("* ").or_else(|| trimmed.strip_prefix("- ")) {
+			rows.push(item.replace('`', ""));
+			in_item = true;
+		} else if in_item && let Some(last) = rows.last_mut() {
+			last.push(' ');
+			last.push_str(&trimmed.replace('`', ""));
+		} else {
+			rows.push(trimmed.replace('`', ""));
+		}
+	}
+	rows
+}
+
 /// The folder Accessify runs from.
 pub fn install_dir() -> Result<PathBuf, String> {
 	let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -271,6 +302,22 @@ mod tests {
 		let pre = r#"{"tag_name":"v0.3.0","prerelease":true,"assets":[]}"#;
 		assert_eq!(parse_latest(pre, "0.1.0").unwrap(), None);
 		assert!(parse_latest("nope", "0.1.0").is_err());
+	}
+
+	#[test]
+	fn the_changelog_reads_row_by_row() {
+		let text = "# Changelog\n\nAbout this file.\n\n## Version 0.2.0\n\n* One `thing`,\n  over two lines.\n* Two.\n\n## Version 0.1.0\n\nThe first.\n";
+		assert_eq!(
+			changelog_rows(text),
+			[
+				"Version 0.2.0",
+				"One thing, over two lines.",
+				"Two.",
+				"Version 0.1.0",
+				"The first."
+			]
+		);
+		assert_eq!(changelog_rows(CHANGELOG)[0], format!("Version {VERSION}"));
 	}
 
 	#[test]

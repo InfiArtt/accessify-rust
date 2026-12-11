@@ -30,7 +30,6 @@ mod webapi;
 use app::{App, Event};
 use config::Config;
 use effect::{Effect, Source};
-use model::Page;
 use platform::{WinEvent, Window};
 use serde_json::json;
 use soloist::{Connection, command};
@@ -40,9 +39,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use strings as s;
 use webapi::WebApi;
-
-/// The most pages of playlists the library loads (50 each).
-const MAX_PLAYLIST_PAGES: u32 = 40;
 
 fn now_ms() -> f64 {
 	SystemTime::now()
@@ -200,7 +196,6 @@ impl World {
 						Source::Path { path, .. } => api.list(path, offset),
 					},
 				}),
-				Effect::LoadLibrary => self.background(|api| Event::Library(load_playlists(api))),
 				Effect::PlayInContext { context, uri } => {
 					let device = self.config.device_name.clone();
 					let soloist = self.soloist.clone();
@@ -271,6 +266,15 @@ impl World {
 						}
 					});
 				}
+				Effect::MediaKeys(on) => {
+					if !window.media_keys(on) && on {
+						self.speech.say(s::MEDIA_KEYS_TAKEN, false);
+					}
+				}
+				Effect::RememberVolume(volume) => {
+					self.config.last_volume = Some(volume);
+					let _ = config::save_to(&config::config_path(), &self.config);
+				}
 				Effect::OpenUrl(url) => platform::open(&url),
 				Effect::SetClipboard(text) => {
 					if !platform::set_clipboard_text(&text) {
@@ -306,24 +310,6 @@ impl World {
 			}
 		}
 	}
-}
-
-/// All the user's playlists, page by page.
-fn load_playlists(api: &WebApi) -> Result<Vec<model::Item>, String> {
-	let mut items = Vec::new();
-	let mut offset = 0;
-	for _ in 0..MAX_PLAYLIST_PAGES {
-		let Page {
-			items: page,
-			next_offset,
-		} = api.list("me/playlists", offset)?;
-		items.extend(page);
-		match next_offset {
-			Some(next) => offset = next,
-			None => break,
-		}
-	}
-	Ok(items)
 }
 
 /// The settings, or the defaults when the file is unreadable (kept aside as `config.broken.json`).
@@ -383,11 +369,18 @@ fn main() {
 			interrupt: false,
 		});
 	}
+	if world.config.media_keys {
+		first.push(Effect::MediaKeys(true));
+	}
 	world.carry_out(&window, first);
 	window.run(|event| {
 		match event {
 			WinEvent::Key(key) => {
 				let effects = app.handle(Event::Key(key));
+				world.carry_out(&window, effects);
+			}
+			WinEvent::Media(key) => {
+				let effects = app.handle(Event::Media(key));
 				world.carry_out(&window, effects);
 			}
 			WinEvent::Wake => {

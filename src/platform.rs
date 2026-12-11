@@ -1,7 +1,7 @@
 //! The window and the keyboard, as in Delta: one plain window with no controls in it. Keys are read
 //! from `WM_KEYDOWN` and turned into [`KeyEvent`]s; the app speaks everything itself.
 
-use crate::keys::KeyEvent;
+use crate::keys::{KeyEvent, MediaKey};
 use std::cell::RefCell;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
@@ -11,24 +11,37 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-	GetKeyState, GetKeyboardState, SetFocus, ToUnicode, VK_CONTROL, VK_MENU, VK_SHIFT,
+	GetKeyState, GetKeyboardState, MOD_NOREPEAT, RegisterHotKey, SetFocus, ToUnicode, UnregisterHotKey,
+	VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
 	CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, IDC_ARROW,
 	LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SetForegroundWindow,
-	SetWindowTextW, ShowWindow, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_SYSCHAR, WM_SYSKEYDOWN,
-	WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+	SetWindowTextW, ShowWindow, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_SYSCHAR,
+	WM_SYSKEYDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 /// Posted by [`Waker::wake`] when background work has something for the app.
 const WM_WAKE: u32 = WM_APP + 1;
 /// `CF_UNICODETEXT`.
 const CF_UNICODETEXT: u32 = 13;
+/// The media keys and their virtual keys; their hotkey IDs are their positions plus `MEDIA_HOTKEY_ID`.
+const MEDIA_KEYS: [(MediaKey, u32); 4] = [
+	(MediaKey::PlayPause, 0xB3),
+	(MediaKey::Next, 0xB0),
+	(MediaKey::Previous, 0xB1),
+	(MediaKey::Stop, 0xB2),
+];
+const MEDIA_HOTKEY_ID: i32 = 0x4D00;
+/// The same, as `WM_HOTKEY` gives it.
+const MEDIA_HOTKEY_FIRST: usize = 0x4D00;
 
 /// What the window reports.
 pub enum WinEvent {
 	Key(KeyEvent),
+	/// A media key, pressed in any window.
+	Media(MediaKey),
 	/// Background work is waiting.
 	Wake,
 	/// The window is asked to close.
@@ -113,6 +126,23 @@ impl Window {
 		let title = wide(title);
 		// SAFETY: a NUL-terminated string that lives through the call.
 		unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
+	}
+
+	/// Take the keyboard's media keys from anywhere in Windows (`on`), or give them back. False when
+	/// another program holds one of them.
+	pub fn media_keys(&self, on: bool) -> bool {
+		let mut all = true;
+		for (index, (_, vk)) in (0..).zip(MEDIA_KEYS) {
+			let id = MEDIA_HOTKEY_ID + index;
+			// SAFETY: hotkeys of this thread's own window.
+			unsafe {
+				UnregisterHotKey(self.hwnd, id);
+				if on && RegisterHotKey(self.hwnd, id, MOD_NOREPEAT, vk) == 0 {
+					all = false;
+				}
+			}
+		}
+		all
 	}
 
 	/// Close the window, as the user would: the loop gets `WinEvent::Quit`.
@@ -226,6 +256,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
 		WM_CHAR | WM_SYSCHAR => return 0,
 		WM_WAKE => {
 			push(WinEvent::Wake);
+			return 0;
+		}
+		WM_HOTKEY => {
+			let index = wparam.wrapping_sub(MEDIA_HOTKEY_FIRST);
+			if let Some((key, _)) = MEDIA_KEYS.get(index) {
+				push(WinEvent::Media(*key));
+			}
 			return 0;
 		}
 		WM_CLOSE => {

@@ -1,5 +1,14 @@
 //! A key press as the app sees it: a name ("down", "return", "f6", "a"), modifiers and the character typed.
 
+/// A media key of the keyboard, which works from any window, as in Spotify's app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKey {
+	PlayPause,
+	Next,
+	Previous,
+	Stop,
+}
+
 /// One key press (or auto-repeat).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct KeyEvent {

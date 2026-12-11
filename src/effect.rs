@@ -59,8 +59,6 @@ pub enum Effect {
 		source: Source,
 		offset: u32,
 	},
-	/// Load the user's playlists for the library.
-	LoadLibrary,
 	/// Play a song within its playlist or album through the Web API.
 	PlayInContext {
 		context: String,
@@ -87,6 +85,10 @@ pub enum Effect {
 		uri: String,
 		position_ms: u64,
 	},
+	/// Take the media keys from any window, or give them back.
+	MediaKeys(bool),
+	/// Keep Soloist's volume for the next start.
+	RememberVolume(u8),
 	OpenUrl(String),
 	SetClipboard(String),
 	/// Ask GitHub for a newer Accessify; the answer comes back as `Event::UpdateChecked`.

@@ -10,6 +10,7 @@ pub const QUEUE_CLOSED: &str = "Queue panel closed";
 // --- Library entries --------------------------------------------------------
 pub const LIB_SEARCH: &str = "Search";
 pub const LIB_LIKED: &str = "Liked Songs";
+pub const LIB_PLAYLISTS: &str = "Playlists";
 pub const LIB_ALBUMS: &str = "Albums";
 pub const LIB_PODCASTS: &str = "Podcasts";
 pub const LIB_ARTISTS: &str = "Artists";
@@ -17,7 +18,6 @@ pub const LIB_SIGN_IN: &str = "Sign in to Spotify";
 pub const LIB_PAIR: &str = "Pair the device again";
 pub const LIB_SETTINGS: &str = "Settings";
 pub const LIB_HELP: &str = "Keyboard help";
-pub const LIB_LOADING_PLAYLISTS: &str = "Loading your playlists";
 
 // --- Kinds of items ------------------------------------------------------------
 pub const KIND_ALBUM: &str = "album";
@@ -139,11 +139,18 @@ pub const TAB_PLAYBACK: &str = "Playback";
 pub const TAB_INTERFACE: &str = "Interface";
 pub const TAB_SOLOIST: &str = "Soloist";
 pub const TAB_ACCOUNT: &str = "Account";
+pub const TAB_ABOUT: &str = "About";
+pub const CHANGELOG_TITLE: &str = "Changelog";
+pub const CHANGELOG: &str = "Changelog: what changed in each version";
+
+pub fn about(version: &str) -> String {
+	format!("Accessify version {version}, created by Rafli")
+}
 pub const ANNOUNCE_TRACKS: &str = "Announce new songs";
 pub const VOLUME_STEP: &str = "Volume step";
 pub const SEEK_STEP: &str = "Seek step";
 pub const STARTING_VOLUME: &str = "Starting volume";
-pub const SYSTEM_VOLUME: &str = "System volume";
+pub const SYSTEM_VOLUME: &str = "Last used";
 pub const UI_SOUNDS: &str = "Interface sounds";
 pub const WRAP_LISTS: &str = "Lists wrap around";
 pub const TYPING_ECHO: &str = "Typing echo";
@@ -194,6 +201,10 @@ pub fn soloist_auto_update(count: u32) -> String {
 }
 
 // --- Accessify's own updates --------------------------------------------------------------
+pub const STOP_DONE: &str = "Stopped";
+pub const MEDIA_KEYS: &str = "Media keys control Accessify from any window";
+pub const MEDIA_KEYS_TAKEN: &str = "Another program holds the keyboard's media keys, so they don't reach Accessify. \
+	Close it, then turn Media keys off and on again in Settings, Interface tab.";
 pub const CHECK_UPDATES: &str = "Check for updates when Accessify starts";
 pub const UPDATE_NOW: &str = "Update now";
 pub const WHATS_NEW: &str = "What's new";
@@ -346,6 +357,46 @@ pub fn output_device(name: &str) -> String {
 	)
 }
 
+pub const QUALITY: &str = "Audio quality";
+pub const QUALITY_OFF: &str = "not reported. Soloist says it only with its detailed log on; press Enter to turn \
+	it on";
+pub const QUALITY_WAITING: &str = "Soloist says it when the next song starts";
+pub const QUALITY_TURNED_ON: &str = "Soloist's detailed log is on. Soloist restarts, the song goes on, and the \
+	quality is known from the next song on.";
+
+/// A number with commas between thousands: 1411 is "1,411".
+fn thousands(number: u64) -> String {
+	let digits = number.to_string();
+	let mut grouped = String::new();
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			grouped.push(',');
+		}
+		grouped.push(digit);
+	}
+	grouped
+}
+
+/// What Soloist streams: "FLAC, 1,411 kbps, 44.1 kHz".
+pub fn quality(codec: Option<&str>, bitrate: Option<u32>, sample_rate: Option<u32>) -> String {
+	let mut parts = Vec::new();
+	if let Some(codec) = codec {
+		parts.push(codec.to_uppercase());
+	}
+	if let Some(bits) = bitrate {
+		parts.push(format!("{} kbps", thousands(u64::from(bits.div_ceil(1000)))));
+	}
+	if let Some(hertz) = sample_rate {
+		let khz = f64::from(hertz) / 1000.0;
+		parts.push(if hertz % 1000 == 0 {
+			format!("{khz:.0} kHz")
+		} else {
+			format!("{khz:.1} kHz")
+		});
+	}
+	parts.join(", ")
+}
+
 pub fn output_changed(name: &str) -> String {
 	format!("Soloist now plays on {name}. It restarts, and the song goes on where it was.")
 }
@@ -468,7 +519,7 @@ pub fn char_name(c: char) -> String {
 }
 
 /// The keyboard help, line by line.
-pub const HELP: [&str; 28] = [
+pub const HELP: [&str; 29] = [
 	"F6 and Shift+F6: move between the library, the main view, the now playing bar and the queue panel",
 	"Control+1 to Control+4: go to the library, main view, now playing bar or queue panel",
 	"Up and down arrows: move in a list. Home and End: first and last. Page Up and Page Down: ten at a time",
@@ -477,6 +528,7 @@ pub const HELP: [&str; 28] = [
 	"Applications key or Shift+F10: actions for the item, such as Go to album",
 	"Alt+Left arrow or Backspace: back to the previous view",
 	"Space: play or pause",
+	"The keyboard's Play/Pause, Next, Previous and Stop keys work from any window",
 	"Control+Right and Control+Left: next and previous song",
 	"Shift+Right and Shift+Left: forward and back by the seek step",
 	"Control+Up and Control+Down: volume up and down",
@@ -495,6 +547,6 @@ pub const HELP: [&str; 28] = [
 	"Left and Right change the position, volume and repeat mode; Home and End go to their ends",
 	"Enter or Space presses a button or flips a check box",
 	"In the queue panel: Enter plays that song now. Escape closes the panel",
-	"The library lists your playlists after Search, Liked Songs, Albums, Podcasts and Artists",
+	"The library: Search, Liked Songs, Playlists, Albums, Podcasts and Artists; Enter opens one",
 	"Setup, signing in, pairing again and the settings are at the end of the library",
 ];

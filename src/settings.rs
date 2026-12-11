@@ -41,6 +41,7 @@ pub enum Id {
 	WrapLists,
 	TypingEcho,
 	SearchLimit,
+	MediaKeys,
 	CheckUpdates,
 	UpdateApp,
 	DeviceName,
@@ -58,6 +59,8 @@ pub enum Id {
 	PasteApiKey,
 	GetApiKey,
 	OwnClient,
+	About,
+	Changelog,
 }
 
 /// One control of a tab.
@@ -236,6 +239,7 @@ pub fn tabs(
 			vec![
 				Setting::new(Id::UiSounds, s::UI_SOUNDS, Ctl::Check(config.ui_sounds)),
 				Setting::new(Id::WrapLists, s::WRAP_LISTS, Ctl::Check(config.wrap_lists)),
+				Setting::new(Id::MediaKeys, s::MEDIA_KEYS, Ctl::Check(config.media_keys)),
 				Setting::new(
 					Id::TypingEcho,
 					s::TYPING_ECHO,
@@ -258,16 +262,6 @@ pub fn tabs(
 						step: 5,
 						unit: s::UNIT_RESULTS,
 					},
-				),
-				Setting::new(
-					Id::CheckUpdates,
-					s::CHECK_UPDATES,
-					Ctl::Check(config.check_for_updates),
-				),
-				Setting::new(
-					Id::UpdateApp,
-					&update.map_or_else(|| s::check_updates_now(crate::updater::VERSION), s::update_to),
-					Ctl::Button,
 				),
 			],
 		),
@@ -303,6 +297,23 @@ pub fn tabs(
 			],
 		),
 		(s::TAB_ACCOUNT, account),
+		(
+			s::TAB_ABOUT,
+			vec![
+				Setting::new(Id::About, &s::about(crate::updater::VERSION), Ctl::Info),
+				Setting::new(Id::Changelog, s::CHANGELOG, Ctl::Button),
+				Setting::new(
+					Id::CheckUpdates,
+					s::CHECK_UPDATES,
+					Ctl::Check(config.check_for_updates),
+				),
+				Setting::new(
+					Id::UpdateApp,
+					&update.map_or_else(|| s::check_updates_now(crate::updater::VERSION), s::update_to),
+					Ctl::Button,
+				),
+			],
+		),
 	]
 }
 
@@ -353,6 +364,7 @@ pub fn change(config: &mut Config, id: Id, act: Act) -> Applied {
 	match id {
 		Id::AnnounceTracks => set(toggle(config.announce_tracks), |v| config.announce_tracks = v),
 		Id::UiSounds => set(toggle(config.ui_sounds), |v| config.ui_sounds = v),
+		Id::MediaKeys => set(toggle(config.media_keys), |v| config.media_keys = v),
 		Id::CheckUpdates => set(toggle(config.check_for_updates), |v| config.check_for_updates = v),
 		Id::WrapLists => set(toggle(config.wrap_lists), |v| config.wrap_lists = v),
 		Id::VerboseLog => restart(set(toggle(config.verbose_log), |v| config.verbose_log = v)),
@@ -445,7 +457,7 @@ mod tests {
 		let tabs = tabs(&config, false, "Soloist", None);
 		assert_eq!(
 			tabs.iter().map(|t| t.0).collect::<Vec<_>>(),
-			["Playback", "Interface", "Soloist", "Account"]
+			["Playback", "Interface", "Soloist", "Account", "About"]
 		);
 		assert_eq!(
 			find(&tabs, Id::UiSounds).words(),
@@ -457,7 +469,7 @@ mod tests {
 		);
 		assert_eq!(
 			find(&tabs, Id::InitialVolume).words(),
-			"Starting volume: System volume, left and right arrows change it"
+			"Starting volume: Last used, left and right arrows change it"
 		);
 		assert_eq!(find(&tabs, Id::ApiKey).words(), "Soloist API key, edit, set");
 		assert_eq!(

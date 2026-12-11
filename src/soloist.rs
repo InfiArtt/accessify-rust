@@ -317,7 +317,7 @@ pub fn daemon_args(config: &Config, mode: Mode) -> Vec<String> {
 	}
 	match mode {
 		Mode::Daemon => {
-			if let Some(volume) = config.initial_volume {
+			if let Some(volume) = config.initial_volume.or(config.last_volume) {
 				args.extend(["--initial-volume".to_owned(), volume.min(100).to_string()]);
 			}
 			if !config.audio_device.is_empty() {
@@ -393,6 +393,12 @@ pub enum LogNote {
 	ExpiresIn(u32),
 	/// Soloist could not log in to Spotify, and why ("make sure the API key is valid").
 	LoginFailed(String),
+	/// What Soloist streams, written when it opens the sound for a song: "flac", "vorbis"...
+	Codec(String),
+	/// Bits per second.
+	Bitrate(u32),
+	/// Hertz.
+	SampleRate(u32),
 }
 
 /// What a line of Soloist's log says, if it is one of the lines the app cares about.
@@ -402,6 +408,25 @@ pub fn log_note(line: &str) -> Option<LogNote> {
 	let text = line.split_once(": ").map_or(line, |(_, rest)| rest).trim();
 	if let Some(reason) = text.strip_prefix("login failed:") {
 		return Some(LogNote::LoginFailed(reason.trim().to_owned()));
+	}
+	if let Some(codec) = text.strip_prefix("codec: ") {
+		return Some(LogNote::Codec(codec.trim().to_owned()));
+	}
+	if let Some(rest) = text.strip_prefix("bitrate: ") {
+		return rest
+			.strip_suffix("bits/s")?
+			.trim()
+			.parse()
+			.ok()
+			.map(LogNote::Bitrate);
+	}
+	if let Some(rest) = text.strip_prefix("sample rate: ") {
+		return rest
+			.strip_suffix("Hz")?
+			.trim()
+			.parse()
+			.ok()
+			.map(LogNote::SampleRate);
 	}
 	if let Some(rest) = text.strip_prefix("client expires in ") {
 		return rest
@@ -781,6 +806,15 @@ mod tests {
 				"127.0.0.1:0"
 			]
 		);
+		// Without a starting volume, Soloist starts at the one it had last.
+		let last = Config {
+			initial_volume: None,
+			last_volume: Some(62),
+			..config.clone()
+		};
+		let args = daemon_args(&last, Mode::Daemon);
+		let at = args.iter().position(|a| a == "--initial-volume").unwrap();
+		assert_eq!(args[at + 1], "62");
 		let pair = daemon_args(&config, Mode::Pair);
 		assert_eq!(pair.last().map(String::as_str), Some("--pair"));
 		assert!(
@@ -806,6 +840,19 @@ mod tests {
 			log_note("2026-12-12 01:46:53.821: login failed: make sure the API key is valid\r\n"),
 			Some(LogNote::LoginFailed("make sure the API key is valid".into()))
 		);
+		assert_eq!(
+			log_note("1:     codec: flac"),
+			Some(LogNote::Codec("flac".into()))
+		);
+		assert_eq!(
+			log_note("1:     bitrate: 1411200 bits/s"),
+			Some(LogNote::Bitrate(1_411_200))
+		);
+		assert_eq!(
+			log_note("1:     sample rate: 44100 Hz"),
+			Some(LogNote::SampleRate(44_100))
+		);
+		assert_eq!(log_note("1:     bitrate: many bits/s"), None);
 		assert_eq!(log_note("2026-12-12 01:53:49.005: running"), None);
 		assert_eq!(log_note("2026-12-12 01:53:49.005: soloist is waiting"), None);
 	}
