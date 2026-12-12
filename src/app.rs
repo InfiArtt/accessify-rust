@@ -866,6 +866,11 @@ impl App {
 			self.out.say_now(s::CANT_PLAY);
 			return;
 		}
+		if let Some(why) = &item.unplayable {
+			self.out.sound(Sound::Error);
+			self.out.say_now(s::cant_play(&item.name, why));
+			return;
+		}
 		self.out.sound(Sound::Enter);
 		let context = if item.kind.opens() {
 			None

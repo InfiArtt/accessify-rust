@@ -4,6 +4,13 @@ Each version gets a `## Version <version>` section; pushing a new version in `Ca
 publishes it as a GitHub release with that section as its notes. Changes not released yet go under
 `## Unreleased`.
 
+## Version 0.3.2
+
+* What Spotify won't play for your account now says why, in the list and when you press Enter: an
+  audiobook that has to be bought, a song not available in your country or with your subscription,
+  explicit content that is turned off. Nothing is sent to Soloist then. Albums and audiobooks are
+  now loaded for your country, so Spotify can say so there too.
+
 ## Version 0.3.1
 
 Bug fixes:

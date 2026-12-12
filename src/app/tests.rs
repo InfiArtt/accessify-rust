@@ -397,6 +397,47 @@ fn f6_goes_round_the_panes() {
 }
 
 #[test]
+fn what_spotify_wont_play_says_why_and_is_not_sent() {
+	let mut app = app();
+	press(&mut app, "end");
+	press(&mut app, "page up");
+	press(&mut app, "home");
+	press(&mut app, "down");
+	press(&mut app, "down");
+	let (request, _, _) = load_request(&press(&mut app, "return"));
+	let chapter = Item {
+		kind: Kind::Chapter,
+		uri: "spotify:episode:c1".into(),
+		id: "c1".into(),
+		name: "Chapter 1".into(),
+		unplayable: Some(s::unplayable(Some("payment_required"))),
+		..Item::default()
+	};
+	let effects = app.handle(Event::Loaded {
+		request,
+		result: Ok(Page {
+			items: vec![chapter],
+			next_offset: None,
+		}),
+	});
+	assert_eq!(
+		said(&effects),
+		"Chapter 1, not playable: it has to be bought on Spotify, 1 of 1"
+	);
+	let effects = press(&mut app, "return");
+	assert_eq!(
+		said(&effects),
+		"Chapter 1, not playable: it has to be bought on Spotify"
+	);
+	assert!(effects.contains(&Effect::Sound(Sound::Error)));
+	assert!(
+		!effects
+			.iter()
+			.any(|e| matches!(e, Effect::PlayInContext { .. } | Effect::Soloist(_)))
+	);
+}
+
+#[test]
 fn the_library_lists_playlists_and_opens_them() {
 	let mut app = app();
 	press(&mut app, "end");

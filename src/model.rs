@@ -98,6 +98,8 @@ pub struct Item {
 	pub album: Option<Link>,
 	/// The first artist of a song or album.
 	pub artist: Option<Link>,
+	/// Why Spotify won't play it for this account ("it has to be bought"), when it says so.
+	pub unplayable: Option<String>,
 }
 
 impl Item {
@@ -155,6 +157,9 @@ impl Item {
 				None
 			},
 			artist: Link::from_json(artists.and_then(|list| list.first())),
+			// Spotify says whether it plays only when asked for a market.
+			unplayable: (value.get("is_playable").and_then(Value::as_bool) == Some(false))
+				.then(|| s::unplayable(value.pointer("/restrictions/reason").and_then(Value::as_str))),
 		})
 	}
 
@@ -188,6 +193,7 @@ impl Item {
 		if !self.extra.is_empty() {
 			parts.push(self.extra.clone());
 		}
+		parts.extend(self.unplayable.clone());
 		parts.extend(length);
 		parts.join(", ")
 	}
@@ -291,6 +297,33 @@ mod tests {
 			"Book, audiobook by P"
 		);
 		assert_eq!(row(&json!({"type": "chapter", "name": "One"})), "One");
+	}
+
+	#[test]
+	fn what_spotify_wont_play_says_why() {
+		let bought = json!({"type": "chapter", "name": "One", "is_playable": false,
+			"restrictions": {"reason": "payment_required"}, "duration_ms": 60_000});
+		assert_eq!(
+			row(&bought),
+			"One, not playable: it has to be bought on Spotify, 1:00"
+		);
+		let mut song = track();
+		song["is_playable"] = json!(false);
+		song["restrictions"] = json!({"reason": "market"});
+		assert_eq!(
+			row(&song),
+			"Song by A, B, not playable: not available in your country, 3:21"
+		);
+		for (reason, words) in [
+			(json!("product"), "not playable with your subscription"),
+			(json!("explicit"), "not playable: explicit content is turned off"),
+			(json!(null), "not playable"),
+		] {
+			song["restrictions"] = json!({"reason": reason});
+			assert_eq!(Item::from_json(&song).unwrap().unplayable.as_deref(), Some(words));
+		}
+		song["is_playable"] = json!(true);
+		assert_eq!(Item::from_json(&song).unwrap().unplayable, None);
 	}
 
 	#[test]

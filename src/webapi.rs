@@ -126,7 +126,12 @@ impl WebApi {
 			return Ok(page);
 		}
 		let mut query = vec![("limit", limit.to_string()), ("offset", offset.to_string())];
-		if path.starts_with("playlists/") || path.starts_with("shows/") || path == "me/tracks" {
+		// With a market Spotify also says what this account can't play.
+		if ["playlists/", "shows/", "albums/", "audiobooks/"]
+			.iter()
+			.any(|p| path.starts_with(p))
+			|| path == "me/tracks"
+		{
 			query.push(("market", "from_token".into()));
 		}
 		if path.starts_with("artists/") {

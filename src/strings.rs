@@ -480,6 +480,22 @@ pub fn device_inactive(name: &str) -> String {
 // --- Composed texts -----------------------------------------------------------------
 
 /// "Song by Artist", or just the name when nobody is credited.
+/// Why Spotify won't play something, from its restriction reason.
+pub fn unplayable(reason: Option<&str>) -> String {
+	match reason {
+		Some("payment_required") => "not playable: it has to be bought on Spotify".into(),
+		Some("market") => "not playable: not available in your country".into(),
+		Some("product") => "not playable with your subscription".into(),
+		Some("explicit") => "not playable: explicit content is turned off".into(),
+		_ => "not playable".into(),
+	}
+}
+
+/// What Enter says on something Spotify won't play: its name and why.
+pub fn cant_play(name: &str, why: &str) -> String {
+	format!("{name}, {why}")
+}
+
 pub fn song_by(name: &str, by: &str) -> String {
 	if by.is_empty() {
 		name.to_owned()
