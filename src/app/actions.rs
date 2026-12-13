@@ -127,7 +127,10 @@ impl App {
 	// --- The item menu ----------------------------------------------------------------------
 
 	/// The actions of an item, wherever it is: in a list or playing.
-	#[expect(clippy::too_many_lines, reason = "the actions in their fixed order read best together")]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "the actions in their fixed order read best together"
+	)]
 	pub(super) fn item_actions(&self, item: &Item, in_list: bool) -> Vec<(String, MenuAction)> {
 		let mut entries: Vec<(String, MenuAction)> = Vec::new();
 		let dj = item.uri.starts_with(DJ_CLIP);
