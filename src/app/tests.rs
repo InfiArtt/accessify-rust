@@ -123,7 +123,7 @@ fn start_greets_and_loads_the_library() {
 	let config = Config::default();
 	let mut app = App::new(config, true, Box::new(|| None), Box::new(|| 0.0));
 	let effects = app.start();
-	assert_eq!(said(&effects), "Accessify. Library. Search, 1 of 10");
+	assert_eq!(said(&effects), "Accessify. Library. Search, 1 of 11");
 	assert!(effects.contains(&Effect::Title("Accessify".into())));
 }
 
@@ -145,12 +145,12 @@ fn signed_out_offers_sign_in() {
 		press(&mut app, "up");
 	}
 	let effects = press(&mut app, "up");
-	assert_eq!(said(&effects), "Sign in to Spotify, 7 of 11");
+	assert_eq!(said(&effects), "Sign in to Spotify, 8 of 12");
 	let effects = press(&mut app, "return");
 	assert!(effects.contains(&Effect::SignIn));
 	let effects = app.handle(Event::SignedIn(Ok(())));
 	assert_eq!(spoken(&effects), [s::SIGNED_IN]);
-	assert_eq!(app.library.rows().len(), 10);
+	assert_eq!(app.library.rows().len(), 11);
 }
 
 fn saved_config(effects: &[Effect]) -> Option<Config> {
@@ -378,14 +378,14 @@ fn f6_goes_round_the_panes() {
 	assert_eq!(said(&press(&mut app, "f6")), "Main. Search. Search, edit, blank");
 	assert!(press(&mut app, "f6").contains(&Effect::Sound(Sound::Pane)));
 	assert_eq!(app.pane, Pane::Player);
-	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 10");
+	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 11");
 	assert_eq!(
 		said(&press(&mut app, "shift+f6")),
 		"Now playing bar. Connecting to Soloist"
 	);
 	press(&mut app, "ctrl+e");
 	assert_eq!(app.pane, Pane::Queue);
-	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 10");
+	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 11");
 	assert_eq!(
 		said(&press(&mut app, "shift+f6")),
 		"Queue panel. The queue is empty, 1 of 1"
@@ -394,6 +394,50 @@ fn f6_goes_round_the_panes() {
 		said(&press(&mut app, "ctrl+3")),
 		"Now playing bar. Connecting to Soloist"
 	);
+}
+
+#[test]
+fn dj_plays_from_the_library_or_says_the_account_has_none() {
+	let mut app = app();
+	playing(&mut app);
+	press(&mut app, "end");
+	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 11");
+	press(&mut app, "home");
+	for _ in 0..5 {
+		press(&mut app, "down");
+	}
+	assert_eq!(said(&press(&mut app, "down")), "DJ, 7 of 11");
+	let effects = press(&mut app, "return");
+	assert_eq!(said(&effects), "Starting DJ");
+	assert!(effects.contains(&Effect::Soloist(command(
+		"play",
+		&[("uri", json!("spotify:playlist:37i9dQZF1EYkqdzj48dyYq"))]
+	))));
+	// Soloist goes idle when the account has no DJ.
+	let effects = app.handle(Event::Soloist(Report::Event(Box::new(
+		SoloistEvent::PlaybackChanged {
+			status: "idle".into(),
+		},
+	))));
+	assert_eq!(said(&effects), s::DJ_UNAVAILABLE);
+	assert!(effects.contains(&Effect::Sound(Sound::Error)));
+	// Once DJ starts, going idle later is no longer about DJ.
+	press(&mut app, "return");
+	app.handle(Event::Soloist(Report::Event(Box::new(
+		SoloistEvent::TrackChanged {
+			item: Some(Entity {
+				uri: "spotify:media:0".into(),
+				entity_type: "unknown".into(),
+				..Entity::default()
+			}),
+		},
+	))));
+	let effects = app.handle(Event::Soloist(Report::Event(Box::new(
+		SoloistEvent::PlaybackChanged {
+			status: "idle".into(),
+		},
+	))));
+	assert!(!said(&effects).contains(s::DJ_UNAVAILABLE));
 }
 
 #[test]
@@ -441,11 +485,11 @@ fn what_spotify_wont_play_says_why_and_is_not_sent() {
 fn the_library_lists_playlists_and_opens_them() {
 	let mut app = app();
 	press(&mut app, "end");
-	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 10");
+	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 11");
 	// The playlists are a list of their own, as the albums are.
 	press(&mut app, "home");
 	press(&mut app, "down");
-	assert_eq!(said(&press(&mut app, "down")), "Playlists, 3 of 10");
+	assert_eq!(said(&press(&mut app, "down")), "Playlists, 3 of 11");
 	let effects = press(&mut app, "return");
 	let (request, source, _) = load_request(&effects);
 	assert_eq!(
@@ -824,7 +868,7 @@ fn global_shortcuts_follow_spotify() {
 		"Tune by Band, 1:00 of 3:20, paused"
 	);
 	assert!(said(&press(&mut app, "f1")).starts_with("Keyboard help. F6 and Shift+F6"));
-	assert_eq!(said(&press(&mut app, "escape")), "Closed. Search, 1 of 10");
+	assert_eq!(said(&press(&mut app, "escape")), "Closed. Search, 1 of 11");
 	assert!(said(&press(&mut app, "ctrl+p")).starts_with("Settings."));
 }
 

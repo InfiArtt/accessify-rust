@@ -14,6 +14,9 @@ pub const LIB_PLAYLISTS: &str = "Playlists";
 pub const LIB_ALBUMS: &str = "Albums";
 pub const LIB_PODCASTS: &str = "Podcasts";
 pub const LIB_ARTISTS: &str = "Artists";
+pub const LIB_DJ: &str = "DJ";
+pub const DJ_STARTING: &str = "Starting DJ";
+pub const DJ_UNAVAILABLE: &str = "DJ isn't available on this Spotify account or in its country";
 pub const LIB_SIGN_IN: &str = "Sign in to Spotify";
 pub const LIB_PAIR: &str = "Pair the device again";
 pub const LIB_SETTINGS: &str = "Settings";
@@ -609,6 +612,6 @@ pub const HELP: [&str; 29] = [
 	"Left and Right change the position, volume and repeat mode; Home and End go to their ends",
 	"Enter or Space presses a button or flips a check box",
 	"In the queue panel: Enter plays that song now. Escape closes the panel",
-	"The library: Search, Liked Songs, Playlists, Albums, Podcasts and Artists; Enter opens one",
+	"The library: Search, Liked Songs, Playlists, Albums, Podcasts, Artists and DJ; Enter opens one",
 	"Setup, signing in, pairing again and the settings are at the end of the library",
 ];

@@ -100,6 +100,7 @@ enum LibEntry {
 	Albums,
 	Podcasts,
 	Artists,
+	Dj,
 	SignIn,
 	Setup,
 	Pair,
@@ -318,6 +319,8 @@ pub struct App {
 	/// When the sound opened for the song (to tell its first buffering from a stop), and the stops since.
 	sound_opened_ms: f64,
 	stalls: u32,
+	/// DJ was asked for and hasn't started: Soloist going idle then means the account has no DJ.
+	awaiting_dj: bool,
 	/// The build expires soon: fetch the new one once nothing plays. Done at most once a run.
 	soloist_update_due: bool,
 	soloist_auto_updated: bool,
@@ -377,6 +380,7 @@ impl App {
 			device_format: None,
 			sound_opened_ms: 0.0,
 			stalls: 0,
+			awaiting_dj: false,
 			soloist_update_due: false,
 			soloist_auto_updated: false,
 			update: None,
@@ -515,6 +519,7 @@ impl App {
 			LibEntry::Albums,
 			LibEntry::Podcasts,
 			LibEntry::Artists,
+			LibEntry::Dj,
 		];
 		if !self.signed_in {
 			entries.push(LibEntry::SignIn);
@@ -553,6 +558,10 @@ impl App {
 			LibEntry::Albums => path(s::LIB_ALBUMS, "me/albums"),
 			LibEntry::Podcasts => path(s::LIB_PODCASTS, "me/shows"),
 			LibEntry::Artists => path(s::LIB_ARTISTS, "me/following"),
+			LibEntry::Dj => {
+				self.play_dj();
+				return;
+			}
 			LibEntry::SignIn => {
 				self.sign_in();
 				return;
@@ -575,6 +584,14 @@ impl App {
 			}
 		};
 		self.open_view(&opened.0, opened.1);
+	}
+
+	/// Start Spotify's DJ on Soloist. Not every account has DJ; Soloist then goes idle instead.
+	fn play_dj(&mut self) {
+		self.out.sound(Sound::Enter);
+		self.out.say_now(s::DJ_STARTING);
+		self.awaiting_dj = true;
+		self.soloist(command("play", &[("uri", json!(DJ_URI))]));
 	}
 
 	// --- Main view --------------------------------------------------------------------
@@ -2213,7 +2230,13 @@ impl App {
 
 	fn soloist_event(&mut self, event: crate::soloist::Event) {
 		match self.playback.apply(event) {
+			Change::Status if self.awaiting_dj && self.playback.status == "idle" => {
+				self.awaiting_dj = false;
+				self.out.sound(Sound::Error);
+				self.out.say(s::DJ_UNAVAILABLE);
+			}
 			Change::Track => {
+				self.awaiting_dj = false;
 				let title = self.playback.title();
 				if self.config.announce_tracks
 					&& let Some(title) = &title
@@ -2250,6 +2273,8 @@ const STARTUP_BUFFERING_MS: f64 = 3000.0;
 const SOLOIST_UPDATE_DAYS: u32 = 3;
 
 const SEARCH_KINDS_LEN: usize = s::SEARCH_KINDS.len();
+/// Spotify's DJ: a playlist made for each account, with a voice between the songs.
+const DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
 
 fn library_row(entry: &LibEntry) -> String {
 	match entry {
@@ -2259,6 +2284,7 @@ fn library_row(entry: &LibEntry) -> String {
 		LibEntry::Albums => s::LIB_ALBUMS.into(),
 		LibEntry::Podcasts => s::LIB_PODCASTS.into(),
 		LibEntry::Artists => s::LIB_ARTISTS.into(),
+		LibEntry::Dj => s::LIB_DJ.into(),
 		LibEntry::SignIn => s::LIB_SIGN_IN.into(),
 		LibEntry::Setup => s::LIB_SETUP.into(),
 		LibEntry::Pair => s::LIB_PAIR.into(),
