@@ -113,6 +113,8 @@ pub const CONNECTION_LOST: &str = "Connection to Soloist lost";
 pub const OPENING_BROWSER: &str = "Opening the browser to sign in to Spotify";
 pub const SIGNED_IN: &str = "Signed in to Spotify";
 pub const NOT_SIGNED_IN: &str = "Not signed in to Spotify";
+pub const NEW_PERMISSIONS: &str = "This version of Accessify needs new Spotify permissions, for \
+	playlists, saving and your top songs. Sign in to Spotify once more from the setup";
 pub const SIGNED_OUT: &str = "Signed out of Spotify";
 pub const ALREADY_PAIRING: &str = "Pairing is already running";
 pub const PAIR_NOT_OURS: &str = "This Soloist was not started by the client. Close it first, then try again.";
@@ -272,6 +274,7 @@ pub const GET_API_KEY: &str = "Open Spotify's page to get an API key";
 pub const OWN_CLIENT_ID: &str = "Own Client ID, optional";
 pub const UNIT_PERCENT: &str = "percent";
 pub const UNIT_SECONDS: &str = "seconds";
+pub const UNIT_MS: &str = "milliseconds";
 pub const UNIT_RESULTS: &str = "results";
 pub const EDIT: &str = "edit";
 pub const SET: &str = "set";
@@ -615,3 +618,262 @@ pub const HELP: [&str; 29] = [
 	"The library: Search, Liked Songs, Playlists, Albums, Podcasts, Artists and DJ; Enter opens one",
 	"Setup, signing in, pairing again and the settings are at the end of the library",
 ];
+
+// --- Library: more lists -----------------------------------------------------------------------
+pub const LIB_EPISODES: &str = "Saved Episodes";
+pub const LIB_AUDIOBOOKS: &str = "Audiobooks";
+pub const LIB_RECENT: &str = "Recently Played";
+pub const LIB_TOP_TRACKS: &str = "Top Songs";
+pub const LIB_TOP_ARTISTS: &str = "Top Artists";
+pub const LIB_NEW_RELEASES: &str = "New Releases";
+/// The time ranges of the top lists: Spotify's name, and what the user hears.
+pub const TOP_RANGES: [(&str, &str); 3] = [
+	("short_term", "Last 4 weeks"),
+	("medium_term", "Last 6 months"),
+	("long_term", "All time"),
+];
+
+// --- Item actions ---------------------------------------------------------------------------------
+pub const MENU_INFO: &str = "Song info";
+pub const MENU_LYRICS: &str = "Lyrics";
+pub const MENU_LIKE: &str = "Like or unlike";
+pub const MENU_SAVE: &str = "Save to or remove from your library";
+pub const MENU_FOLLOW: &str = "Follow or unfollow";
+pub const MENU_ADD_TO_PLAYLIST: &str = "Add to playlist";
+pub const MENU_ADD_ALBUM: &str = "Add album to playlist";
+pub const MENU_REMOVE_FROM_PLAYLIST: &str = "Remove from this playlist";
+pub const MENU_EDIT_PLAYLIST: &str = "Edit details";
+pub const MENU_REMOVE_DUPLICATES: &str = "Remove duplicates";
+pub const MENU_CLEAR_PLAYLIST: &str = "Clear playlist";
+pub const MENU_DELETE_PLAYLIST: &str = "Delete playlist";
+pub const MENU_COPY_LINK: &str = "Copy link";
+pub const MENU_TOP_SONGS: &str = "Top songs";
+
+pub fn top_songs_of(artist: &str) -> String {
+	format!("Top songs of {artist}")
+}
+pub const LINK_COPIED: &str = "Link copied";
+pub const DJ_TALKING: &str = "DJ is talking";
+pub const NO_ARTIST: &str = "No artist to follow";
+pub const YES: &str = "Yes";
+pub const CANCEL: &str = "Cancel";
+pub const ADD_AGAIN: &str = "Add again";
+
+pub fn follow_artist(name: &str) -> String {
+	format!("Follow or unfollow {name}")
+}
+
+/// What saving, liking or following did.
+pub fn toggled(name: &str, saved: bool, kind: crate::model::Kind) -> String {
+	use crate::model::Kind;
+	match (kind, saved) {
+		(Kind::Track, true) => format!("Liked {name}"),
+		(Kind::Track, false) => format!("Unliked {name}"),
+		(Kind::Artist | Kind::Playlist, true) => format!("Following {name}"),
+		(Kind::Artist | Kind::Playlist, false) => format!("Unfollowed {name}"),
+		(_, true) => format!("{name} saved to your library"),
+		(_, false) => format!("{name} removed from your library"),
+	}
+}
+
+// --- Playlists --------------------------------------------------------------------------------------
+pub const NEW_PLAYLIST: &str = "New playlist";
+pub const EDIT_PLAYLIST: &str = "Edit playlist";
+pub const PLAYLIST_NAME: &str = "Name";
+pub const PLAYLIST_DESCRIPTION: &str = "Description";
+pub const PLAYLIST_PUBLIC: &str = "Public";
+pub const CREATE: &str = "Create";
+pub const SAVE: &str = "Save";
+pub const NAME_NEEDED: &str = "The playlist needs a name";
+pub const CANT_MOVE: &str = "It can't go further";
+pub const LOAD_ALL_FIRST: &str = "Load the rest of the playlist first, with Load more";
+pub const NOTHING_TO_UNDO: &str = "Nothing to undo";
+pub const LOOKING_FOR_COPIES: &str = "Looking for duplicates";
+pub const NO_COPIES: &str = "This playlist has no duplicates";
+
+pub fn add_to_which(name: &str) -> String {
+	format!("Add {name} to")
+}
+
+pub fn added_to(count: usize, playlist: &str) -> String {
+	if count == 1 {
+		format!("Added to {playlist}")
+	} else {
+		format!("{count} songs added to {playlist}")
+	}
+}
+
+pub fn skipped_copies(count: usize) -> String {
+	if count == 1 {
+		"1 song was there already and is skipped".into()
+	} else {
+		format!("{count} songs were there already and are skipped")
+	}
+}
+
+pub fn already_in(name: &str, playlist: &str) -> String {
+	format!("{name} is already in {playlist}")
+}
+
+pub fn confirm_delete(name: &str) -> String {
+	format!("Delete the playlist {name}?")
+}
+
+pub fn confirm_unfollow(name: &str) -> String {
+	format!("Unfollow the playlist {name}?")
+}
+
+pub fn confirm_clear(name: &str) -> String {
+	format!("Take every song out of {name}?")
+}
+
+pub fn confirm_copies(count: usize, name: &str) -> String {
+	if count == 1 {
+		format!("{name} has 1 duplicate. Remove it?")
+	} else {
+		format!("{name} has {count} duplicates. Remove them?")
+	}
+}
+
+pub fn copies_removed(count: usize, name: &str) -> String {
+	if count == 1 {
+		format!("1 duplicate removed from {name}")
+	} else {
+		format!("{count} duplicates removed from {name}")
+	}
+}
+
+pub fn playlist_created(name: &str) -> String {
+	format!("Playlist {name} created")
+}
+
+pub fn playlist_saved(name: &str) -> String {
+	format!("{name} saved")
+}
+
+pub fn playlist_deleted(name: &str) -> String {
+	format!("Playlist {name} deleted")
+}
+
+pub fn unfollowed(name: &str) -> String {
+	format!("Unfollowed {name}")
+}
+
+pub fn playlist_cleared(name: &str) -> String {
+	format!("{name} is now empty")
+}
+
+pub fn removed(name: &str) -> String {
+	format!("Removed {name}. Control+Z puts it back")
+}
+
+pub fn put_back(name: &str) -> String {
+	format!("{name} is back")
+}
+
+// --- Song info -----------------------------------------------------------------------------------
+pub const SONG_INFO: &str = "Song info";
+pub const INFO_EXPLICIT: &str = "Explicit";
+
+pub fn info_title(name: &str) -> String {
+	format!("About {name}")
+}
+
+pub fn info_by(artists: &str) -> String {
+	format!("By {artists}")
+}
+
+pub fn info_album(name: &str, kind: &str) -> String {
+	if kind.is_empty() || kind == "album" {
+		format!("Album: {name}")
+	} else {
+		format!("Album: {name}, {kind}")
+	}
+}
+
+pub fn info_track_number(number: u64, total: u64, disc: u64) -> String {
+	if disc > 1 {
+		format!("Song {number} of {total}, disc {disc}")
+	} else {
+		format!("Song {number} of {total}")
+	}
+}
+
+pub fn info_length(length: &str) -> String {
+	format!("Length: {length}")
+}
+
+pub fn info_popularity(popularity: u64) -> String {
+	format!("Popularity: {popularity} of 100")
+}
+
+pub fn info_released(date: &str) -> String {
+	format!("Released: {date}")
+}
+
+pub fn info_label(label: &str) -> String {
+	format!("Label: {label}")
+}
+
+pub fn info_genres(genres: &str) -> String {
+	format!("Genres: {genres}")
+}
+
+pub fn info_followers(artist: &str, followers: u64) -> String {
+	format!("{artist} has {} followers", thousands(followers))
+}
+
+pub fn info_show(name: &str, publisher: &str) -> String {
+	if publisher.is_empty() {
+		format!("Podcast: {name}")
+	} else {
+		format!("Podcast: {name}, by {publisher}")
+	}
+}
+
+// --- Lyrics -------------------------------------------------------------------------------------------
+pub const LYRICS: &str = "Lyrics";
+pub const LOADING_LYRICS: &str = "Looking for lyrics";
+pub const NO_LYRICS: &str = "No lyrics found for this song";
+pub const LYRICS_SONGS_ONLY: &str = "Lyrics are only for songs";
+pub const SING_ALONG: &str = "Sing along";
+pub const SING_ALONG_ON: &str = "Sing along on: each line is read as it comes";
+pub const SING_ALONG_OFF: &str = "Sing along off";
+pub const LYRICS_LEAD: &str = "Sing along reads lines ahead by";
+
+pub fn lyrics_title(name: &str, timed: bool) -> String {
+	if timed {
+		format!("Lyrics of {name}. Enter on a line goes there in the song")
+	} else {
+		format!("Lyrics of {name}, without timing, so Sing along can't read them")
+	}
+}
+
+// --- Sleep timer ----------------------------------------------------------------------------------
+pub const SLEEP_TIMER: &str = "Sleep timer";
+pub const SLEEP_END_OF_ITEM: &str = "At the end of this song or episode";
+pub const SLEEP_AT_END: &str = "Stops at the end of this song or episode";
+pub const SLEEP_TURN_OFF: &str = "Turn the sleep timer off";
+pub const SLEEP_OFF: &str = "Sleep timer off";
+pub const SLEEP_DONE: &str = "Sleep timer: playback stopped";
+
+pub fn minutes(count: u32) -> String {
+	format!("{count} minutes")
+}
+
+pub fn sleep_left(left: &str) -> String {
+	format!("Stops in {left}")
+}
+
+// --- Devices and links ----------------------------------------------------------------------------
+pub const DEVICES: &str = "Devices";
+pub const PLAYING_HERE: &str = "playing";
+pub const THIS_APP: &str = "this app";
+pub const NO_DEVICES: &str = "Spotify sees no devices. Open Spotify on one first";
+pub const MOVING_PLAYBACK: &str = "Moving playback";
+pub const NO_LINK: &str = "Copy a Spotify link first; Control+O plays it";
+pub const PLAYING_LINK: &str = "Playing the link";
+
+pub fn next_up(row: &str) -> String {
+	format!("Next: {row}")
+}

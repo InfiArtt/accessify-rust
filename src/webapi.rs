@@ -18,15 +18,20 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The permissions the client asks for.
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state playlist-read-private \
-	playlist-read-collaborative user-library-read user-follow-read";
+/// The permissions the client asks for. A token without all of them counts as signed out, so the
+/// user signs in once more when a version needs a new one.
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing \
+	user-read-private playlist-read-private playlist-read-collaborative playlist-modify-public \
+	playlist-modify-private user-library-read user-library-modify user-follow-read user-follow-modify \
+	user-top-read user-read-recently-played user-read-playback-position";
 /// How long one HTTP request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Renew the access token this long before Spotify says it expires.
 const EXPIRY_MARGIN_SECS: u64 = 60;
 /// The most items one page of a library list may hold (a Web API limit).
 const MAX_PAGE: u32 = 50;
+/// What a listing's path may set in its own query.
+const OWN_QUERY_KEYS: [&str; 1] = ["time_range"];
 
 /// What sign-in produced: the access token and how to renew it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -38,6 +43,18 @@ pub struct Token {
 	/// The Client ID the token was given to.
 	#[serde(default)]
 	pub client_id: String,
+	/// The permissions Spotify granted, space-separated.
+	#[serde(default)]
+	pub scope: String,
+}
+
+impl Token {
+	/// Whether the token carries every permission the client asks for.
+	fn has_all_scopes(&self) -> bool {
+		SCOPES
+			.split_whitespace()
+			.all(|wanted| self.scope.split_whitespace().any(|has| has == wanted))
+	}
 }
 
 /// The Web API, signed in as the user. Shared between threads.
@@ -79,9 +96,29 @@ impl WebApi {
 		self
 	}
 
-	/// Whether a token is stored, so requests won't need the browser.
+	/// Whether a token with every permission is stored, so requests won't need the browser.
 	pub fn is_signed_in(&self) -> bool {
-		self.token.lock().is_ok_and(|t| t.is_some())
+		self.token
+			.lock()
+			.is_ok_and(|t| t.as_ref().is_some_and(Token::has_all_scopes))
+	}
+
+	/// A token is stored but lacks permissions a newer Accessify asks for: sign in again.
+	pub fn needs_new_permissions(&self) -> bool {
+		self.token
+			.lock()
+			.is_ok_and(|t| t.as_ref().is_some_and(|t| !t.has_all_scopes()))
+	}
+
+	/// Send any request to the Web API (`path` under `/v1`), and give back Spotify's answer.
+	pub fn request(
+		&self,
+		method: &str,
+		path: &str,
+		query: &[(&str, String)],
+		body: Option<&Value>,
+	) -> Result<Value, String> {
+		self.call(method, path, query, body)
 	}
 
 	/// Sign in through the browser now, even when a token is stored.
@@ -115,9 +152,18 @@ impl WebApi {
 		Ok(Page::from_json(&reply[format!("{kind}s")]))
 	}
 
-	/// One page of a listing at `path` (`me/playlists`, `playlists/<id>/items`...).
+	/// One page of a listing at `path` (`me/playlists`, `playlists/<id>/items`...). The path may
+	/// carry a query of its own (`me/top/tracks?time_range=short_term`).
 	pub fn list(&self, path: &str, offset: u32) -> Result<Page, String> {
+		let (path, own_query) = path.split_once('?').unwrap_or((path, ""));
 		let limit = self.config.page_size.clamp(1, MAX_PAGE);
+		if path == "me/player/recently-played" {
+			// Pages by time, not offset; the first page is the list.
+			let reply = self.get(path, &[("limit", limit.to_string())])?;
+			let mut page = Page::from_json(&reply);
+			page.next_offset = None;
+			return Ok(page);
+		}
 		if path == "me/following" {
 			// Followed artists page by cursor, not offset; the first page is the list.
 			let reply = self.get(path, &[("type", "artist".into()), ("limit", limit.to_string())])?;
@@ -127,17 +173,86 @@ impl WebApi {
 		}
 		let mut query = vec![("limit", limit.to_string()), ("offset", offset.to_string())];
 		// With a market Spotify also says what this account can't play.
-		if ["playlists/", "shows/", "albums/", "audiobooks/"]
+		if ["playlists/", "shows/", "albums/", "audiobooks/", "artists/"]
 			.iter()
 			.any(|p| path.starts_with(p))
 			|| path == "me/tracks"
 		{
 			query.push(("market", "from_token".into()));
 		}
-		if path.starts_with("artists/") {
+		if path.starts_with("artists/") && path.ends_with("/albums") {
 			query.push(("include_groups", "album,single".into()));
 		}
-		Ok(Page::from_json(&self.get(path, &query)?))
+		for pair in own_query.split('&').filter(|p| !p.is_empty()) {
+			let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+			if let Some(key) = OWN_QUERY_KEYS.iter().find(|k| **k == key) {
+				query.push((key, value.to_owned()));
+			}
+		}
+		let reply = self.get(path, &query)?;
+		// New releases come as {"albums": page}; an artist's top songs as {"tracks": [...]}.
+		let paging = if reply.get("items").is_none() {
+			["albums", "tracks", "artists", "playlists"]
+				.iter()
+				.find_map(|key| reply.get(*key))
+				.map_or_else(
+					|| reply.clone(),
+					|inner| {
+						if inner.is_array() {
+							json!({"items": inner})
+						} else {
+							inner.clone()
+						}
+					},
+				)
+		} else {
+			reply
+		};
+		Ok(Page::from_json(&paging))
+	}
+
+	/// Every entry of a paged listing, raw, page after page.
+	pub fn all_items(&self, path: &str) -> Result<Value, String> {
+		let mut items = Vec::new();
+		let mut offset = 0_u32;
+		loop {
+			let reply = self.get(
+				path,
+				&[("limit", MAX_PAGE.to_string()), ("offset", offset.to_string())],
+			)?;
+			let page = reply["items"].as_array().cloned().unwrap_or_default();
+			let count = u32::try_from(page.len()).unwrap_or(u32::MAX);
+			items.extend(page);
+			if reply["next"].is_null() || count == 0 {
+				return Ok(Value::Array(items));
+			}
+			offset += count;
+		}
+	}
+
+	/// Play `uris` from the one at `offset` on the Soloist device.
+	pub fn play_uris(&self, device_name: &str, uris: &[String], offset: usize) -> Result<(), String> {
+		let device = self.device_id(device_name)?;
+		let body = json!({"uris": uris, "offset": {"position": offset}});
+		self.call("PUT", "me/player/play", &[("device_id", device)], Some(&body))
+			.map(|_| ())
+	}
+
+	/// Move playback to the device with this id, playing there.
+	pub fn transfer(&self, device_id: &str) -> Result<(), String> {
+		let body = json!({"device_ids": [device_id], "play": true});
+		self.call("PUT", "me/player", &[], Some(&body)).map(|_| ())
+	}
+
+	/// The id of the account's device with this name.
+	fn device_id(&self, device_name: &str) -> Result<String, String> {
+		let devices = self.get("me/player/devices", &[])?;
+		devices["devices"]
+			.as_array()
+			.and_then(|list| list.iter().find(|d| d["name"].as_str() == Some(device_name)))
+			.and_then(|d| d["id"].as_str())
+			.map(str::to_owned)
+			.ok_or_else(|| format!("The device \"{device_name}\" is not on this account."))
 	}
 
 	/// Play `item_uri` within `context_uri` (a song of a playlist or album) on the Soloist device.
@@ -158,13 +273,7 @@ impl WebApi {
 		item_uri: &str,
 		position_ms: u64,
 	) -> Result<(), String> {
-		let devices = self.get("me/player/devices", &[])?;
-		let device = devices["devices"]
-			.as_array()
-			.and_then(|list| list.iter().find(|d| d["name"].as_str() == Some(device_name)))
-			.and_then(|d| d["id"].as_str())
-			.ok_or_else(|| format!("The device \"{device_name}\" is not on this account."))?
-			.to_owned();
+		let device = self.device_id(device_name)?;
 		let mut body = match context_uri {
 			Some(context) => json!({"context_uri": context, "offset": {"uri": item_uri}}),
 			None => json!({"uris": [item_uri]}),
@@ -287,6 +396,11 @@ impl WebApi {
 			("client_id", self.config.effective_client_id()),
 			("code_verifier", &verifier),
 		])??;
+		let mut reply = reply;
+		// Spotify names the granted permissions; if it ever doesn't, they are the ones asked for.
+		if reply.get("scope").and_then(Value::as_str).is_none() {
+			reply["scope"] = json!(SCOPES);
+		}
 		self.store(&reply, "")
 	}
 
@@ -337,6 +451,17 @@ impl WebApi {
 			refresh_token: reply["refresh_token"].as_str().unwrap_or(old_refresh).to_owned(),
 			expires_at: now_secs() + reply["expires_in"].as_u64().unwrap_or(3600),
 			client_id: self.config.effective_client_id().to_owned(),
+			scope: reply["scope"].as_str().map_or_else(
+				|| {
+					// A renewed token keeps the permissions of the one it renews.
+					self.token
+						.lock()
+						.ok()
+						.and_then(|t| t.as_ref().map(|t| t.scope.clone()))
+						.unwrap_or_default()
+				},
+				str::to_owned,
+			),
 		};
 		if let Some(dir) = self.token_path.parent() {
 			let _ = std::fs::create_dir_all(dir);
@@ -659,7 +784,26 @@ pub(crate) mod tests {
 			refresh_token: "refresh".into(),
 			expires_at,
 			client_id: String::new(),
+			scope: SCOPES.into(),
 		}
+	}
+
+	#[test]
+	fn a_token_without_the_new_permissions_asks_to_sign_in_again() {
+		let old = Token {
+			scope: "user-read-playback-state user-library-read".into(),
+			..token(u64::MAX)
+		};
+		let api = api("http://127.0.0.1:1", Some(old));
+		assert!(!api.is_signed_in());
+		assert!(api.needs_new_permissions());
+		let api = api_with(Some(token(u64::MAX)));
+		assert!(api.is_signed_in());
+		assert!(!api.needs_new_permissions());
+	}
+
+	fn api_with(token: Option<Token>) -> WebApi {
+		api("http://127.0.0.1:1", token)
 	}
 
 	#[test]

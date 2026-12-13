@@ -242,16 +242,47 @@ pub fn repeat_word(mode: &str) -> &'static str {
 	}
 }
 
-/// A Soloist entity as a list item.
+/// A Soloist entity as a list item, with its album and artists when Soloist names them.
 pub fn entity_item(entity: &Entity) -> Item {
 	let id = entity.uri.rsplit(':').next().unwrap_or_default().to_owned();
+	let kind = Kind::from_type(&entity.entity_type).unwrap_or(Kind::Track);
+	let link = |value: &Value| {
+		let uri = value.get("uri").and_then(Value::as_str)?;
+		Some(crate::model::Link {
+			id: uri.rsplit(':').next().unwrap_or_default().to_owned(),
+			uri: uri.to_owned(),
+			name: value
+				.pointer("/decorations/identity/name")
+				.and_then(Value::as_str)
+				.unwrap_or_default()
+				.to_owned(),
+		})
+	};
+	let parent = entity.decorations.pointer("/parent/entity");
+	let album = parent
+		.filter(|p| p.get("entity_type").and_then(Value::as_str) == Some("album"))
+		.and_then(link);
+	let artists: Vec<_> = entity
+		.decorations
+		.get("creators")
+		.and_then(Value::as_array)
+		.map_or_default(|list| {
+			list.iter()
+				.filter_map(|c| c.get("entity"))
+				.filter(|e| e.get("entity_type").and_then(Value::as_str) == Some("artist"))
+				.filter_map(link)
+				.collect()
+		});
 	Item {
-		kind: Kind::from_type(&entity.entity_type).unwrap_or(Kind::Track),
+		kind,
 		uri: entity.uri.clone(),
 		id,
 		name: entity.name(),
 		by: entity.creators(),
 		duration_ms: entity.duration_ms(),
+		album: album.filter(|_| kind == Kind::Track),
+		artist: artists.first().cloned(),
+		artists,
 		..Item::default()
 	}
 }

@@ -36,6 +36,8 @@ pub enum Ctl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
 	AnnounceTracks,
+	SingAlong,
+	LyricsLead,
 	EqOn,
 	EqPreset,
 	/// The gain of the equalizer's band at this position.
@@ -216,6 +218,18 @@ pub fn tabs(
 					Id::AnnounceTracks,
 					s::ANNOUNCE_TRACKS,
 					Ctl::Check(config.announce_tracks),
+				),
+				Setting::new(Id::SingAlong, s::SING_ALONG, Ctl::Check(config.sing_along)),
+				Setting::new(
+					Id::LyricsLead,
+					s::LYRICS_LEAD,
+					Ctl::Slider {
+						value: i64::from(config.lyrics_lead_ms),
+						min: 0,
+						max: 3000,
+						step: 250,
+						unit: s::UNIT_MS,
+					},
 				),
 				Setting::new(
 					Id::VolumeStep,
@@ -513,6 +527,10 @@ pub fn change(config: &mut Config, id: Id, act: Act) -> Applied {
 		Id::VerboseLog => restart(set(toggle(config.verbose_log), |v| config.verbose_log = v)),
 		Id::VolumeStep => set(slide(i64::from(config.volume_step), 1, 25, 1), |v| {
 			config.volume_step = u8::try_from(v).unwrap_or(5);
+		}),
+		Id::SingAlong => set(toggle(config.sing_along), |v| config.sing_along = v),
+		Id::LyricsLead => set(slide(i64::from(config.lyrics_lead_ms), 0, 3000, 250), |v| {
+			config.lyrics_lead_ms = u32::try_from(v).unwrap_or(1000);
 		}),
 		Id::SeekStep => set(slide(i64::from(config.seek_step_seconds), 5, 120, 5), |v| {
 			config.seek_step_seconds = u32::try_from(v).unwrap_or(10);

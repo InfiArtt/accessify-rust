@@ -57,6 +57,10 @@ pub struct Config {
 	pub eq_preset: String,
 	pub eq_gains: crate::equalizer::Gains,
 	pub eq_custom: Vec<crate::equalizer::CustomPreset>,
+	/// Speak each line of a song's lyrics as it comes.
+	pub sing_along: bool,
+	/// How long before a line is sung Sing along speaks it, in milliseconds.
+	pub lyrics_lead_ms: u32,
 	/// Ask GitHub for a newer Accessify at start.
 	pub check_for_updates: bool,
 	/// Let the arrows go round from the last item to the first and back.
@@ -101,6 +105,8 @@ impl Default for Config {
 			eq_preset: "flat".into(),
 			eq_gains: [0; 6],
 			eq_custom: Vec::new(),
+			sing_along: false,
+			lyrics_lead_ms: 1000,
 			wrap_lists: false,
 			typing_echo: "characters".into(),
 			volume_step: 5,

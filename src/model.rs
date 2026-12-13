@@ -46,6 +46,19 @@ impl Kind {
 		self == Self::Track
 	}
 
+	/// The word in Spotify's links: `open.spotify.com/<word>/<id>`.
+	pub fn link_word(self) -> &'static str {
+		match self {
+			Self::Track => "track",
+			Self::Album => "album",
+			Self::Artist => "artist",
+			Self::Playlist => "playlist",
+			Self::Show => "show",
+			Self::Episode | Self::Chapter => "episode",
+			Self::Audiobook => "audiobook",
+		}
+	}
+
 	/// Whether Soloist's `play` takes its URI (track, album, playlist or episode).
 	pub fn playable(self) -> bool {
 		matches!(
@@ -98,6 +111,12 @@ pub struct Item {
 	pub album: Option<Link>,
 	/// The first artist of a song or album.
 	pub artist: Option<Link>,
+	/// Every artist of a song or album.
+	pub artists: Vec<Link>,
+	/// Who owns a playlist (their user id), whether it is public, and its description.
+	pub owner_id: String,
+	pub public: Option<bool>,
+	pub description: String,
 	/// Why Spotify won't play it for this account ("it has to be bought"), when it says so.
 	pub unplayable: Option<String>,
 }
@@ -157,10 +176,21 @@ impl Item {
 				None
 			},
 			artist: Link::from_json(artists.and_then(|list| list.first())),
+			artists: artists
+				.map_or_default(|list| list.iter().filter_map(|a| Link::from_json(Some(a))).collect()),
+			owner_id: at("/owner/id"),
+			public: value.get("public").and_then(Value::as_bool),
+			description: text("description"),
 			// Spotify says whether it plays only when asked for a market.
 			unplayable: (value.get("is_playable").and_then(Value::as_bool) == Some(false))
 				.then(|| s::unplayable(value.pointer("/restrictions/reason").and_then(Value::as_str))),
 		})
+	}
+
+	/// Its page on Spotify's website, which opens in the app or the browser.
+	pub fn link(&self) -> String {
+		let id = self.uri.rsplit(':').next().unwrap_or(&self.id);
+		format!("https://open.spotify.com/{}/{id}", self.kind.link_word())
 	}
 
 	/// How the item reads in a list: "Song by Artist, 3:21", "Album by Artist, album, 2020"...
@@ -230,7 +260,7 @@ impl Page {
 		let items = entries
 			.iter()
 			.filter_map(|entry| {
-				let inner = ["item", "track", "album", "show", "audiobook"]
+				let inner = ["item", "track", "album", "show", "audiobook", "episode"]
 					.iter()
 					.find_map(|key| {
 						entry

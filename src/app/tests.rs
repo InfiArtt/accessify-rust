@@ -123,7 +123,7 @@ fn start_greets_and_loads_the_library() {
 	let config = Config::default();
 	let mut app = App::new(config, true, Box::new(|| None), Box::new(|| 0.0));
 	let effects = app.start();
-	assert_eq!(said(&effects), "Accessify. Library. Search, 1 of 11");
+	assert_eq!(said(&effects), "Accessify. Library. Search, 1 of 17");
 	assert!(effects.contains(&Effect::Title("Accessify".into())));
 }
 
@@ -145,12 +145,12 @@ fn signed_out_offers_sign_in() {
 		press(&mut app, "up");
 	}
 	let effects = press(&mut app, "up");
-	assert_eq!(said(&effects), "Sign in to Spotify, 8 of 12");
+	assert_eq!(said(&effects), "Sign in to Spotify, 14 of 18");
 	let effects = press(&mut app, "return");
 	assert!(effects.contains(&Effect::SignIn));
 	let effects = app.handle(Event::SignedIn(Ok(())));
 	assert_eq!(spoken(&effects), [s::SIGNED_IN]);
-	assert_eq!(app.library.rows().len(), 11);
+	assert_eq!(app.library.rows().len(), 17);
 }
 
 fn saved_config(effects: &[Effect]) -> Option<Config> {
@@ -291,6 +291,11 @@ fn settings_change_and_save_at_once() {
 	let effects = press(&mut app, "space");
 	assert!(!saved_config(&effects).unwrap().announce_tracks);
 	assert_eq!(said(&effects), "Announce new songs, check box, not checked");
+	assert_eq!(said(&press(&mut app, "down")), "Sing along, check box, not checked");
+	assert_eq!(
+		said(&press(&mut app, "down")),
+		"Sing along reads lines ahead by, slider, 1000 milliseconds"
+	);
 	assert_eq!(said(&press(&mut app, "down")), "Volume step, slider, 5 percent");
 	let effects = press(&mut app, "right");
 	assert_eq!(saved_config(&effects).unwrap().volume_step, 6);
@@ -378,14 +383,14 @@ fn f6_goes_round_the_panes() {
 	assert_eq!(said(&press(&mut app, "f6")), "Main. Search. Search, edit, blank");
 	assert!(press(&mut app, "f6").contains(&Effect::Sound(Sound::Pane)));
 	assert_eq!(app.pane, Pane::Player);
-	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 11");
+	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 17");
 	assert_eq!(
 		said(&press(&mut app, "shift+f6")),
 		"Now playing bar. Connecting to Soloist"
 	);
 	press(&mut app, "ctrl+e");
 	assert_eq!(app.pane, Pane::Queue);
-	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 11");
+	assert_eq!(said(&press(&mut app, "f6")), "Library. Search, 1 of 17");
 	assert_eq!(
 		said(&press(&mut app, "shift+f6")),
 		"Queue panel. The queue is empty, 1 of 1"
@@ -401,12 +406,12 @@ fn dj_plays_from_the_library_or_says_the_account_has_none() {
 	let mut app = app();
 	playing(&mut app);
 	press(&mut app, "end");
-	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 11");
+	assert_eq!(said(&press(&mut app, "home")), "Search, 1 of 17");
 	press(&mut app, "home");
-	for _ in 0..5 {
+	for _ in 0..7 {
 		press(&mut app, "down");
 	}
-	assert_eq!(said(&press(&mut app, "down")), "DJ, 7 of 11");
+	assert_eq!(said(&press(&mut app, "down")), "DJ, 9 of 17");
 	let effects = press(&mut app, "return");
 	assert_eq!(said(&effects), "Starting DJ");
 	assert!(effects.contains(&Effect::Soloist(command(
@@ -485,11 +490,11 @@ fn what_spotify_wont_play_says_why_and_is_not_sent() {
 fn the_library_lists_playlists_and_opens_them() {
 	let mut app = app();
 	press(&mut app, "end");
-	assert_eq!(said(&press(&mut app, "page up")), "Search, 1 of 11");
+	assert_eq!(said(&press(&mut app, "home")), "Search, 1 of 17");
 	// The playlists are a list of their own, as the albums are.
 	press(&mut app, "home");
 	press(&mut app, "down");
-	assert_eq!(said(&press(&mut app, "down")), "Playlists, 3 of 11");
+	assert_eq!(said(&press(&mut app, "down")), "Playlists, 3 of 17");
 	let effects = press(&mut app, "return");
 	let (request, source, _) = load_request(&effects);
 	assert_eq!(
@@ -559,7 +564,10 @@ fn library_entries_open_saved_lists() {
 		(2, "me/playlists"),
 		(3, "me/albums"),
 		(4, "me/shows"),
-		(5, "me/following"),
+		(5, "me/episodes"),
+		(6, "me/audiobooks"),
+		(7, "me/following"),
+		(12, "browse/new-releases"),
 	] {
 		app.pane = Pane::Library;
 		app.library.select(row);
@@ -654,10 +662,19 @@ fn the_item_menu_offers_what_fits() {
 			next_offset: None,
 		}),
 	});
-	assert_eq!(said(&press(&mut app, "apps")), "Actions. Play, 1 of 3");
+	assert_eq!(said(&press(&mut app, "apps")), "Actions. Play, 1 of 8");
 	assert_eq!(
 		app.menu.as_ref().unwrap().list.rows(),
-		["Play", "Add to queue", "Go to album: Record"]
+		[
+			"Play",
+			"Add to queue",
+			"Song info",
+			"Lyrics",
+			"Like or unlike",
+			"Add to playlist",
+			"Go to album: Record",
+			"Copy link"
+		]
 	);
 	press(&mut app, "down");
 	let effects = press(&mut app, "return");
@@ -670,8 +687,9 @@ fn the_item_menu_offers_what_fits() {
 		"Closed. Liked Songs. One by Singer, 3:00, 1 of 1"
 	);
 	press(&mut app, "shift+f10");
-	press(&mut app, "down");
-	press(&mut app, "down");
+	for _ in 0..6 {
+		press(&mut app, "down");
+	}
 	let effects = press(&mut app, "return");
 	let (_, source, _) = load_request(&effects);
 	assert_eq!(
@@ -740,6 +758,10 @@ fn the_now_playing_bar_reads_and_changes_its_controls() {
 		said(&press(&mut app, "down")),
 		format!("{}: {}", s::QUALITY, s::QUALITY_OFF)
 	);
+	assert_eq!(said(&press(&mut app, "down")), "Song info, button");
+	assert_eq!(said(&press(&mut app, "down")), "Lyrics, button");
+	assert_eq!(said(&press(&mut app, "down")), "Sleep timer, button");
+	assert_eq!(said(&press(&mut app, "down")), "Devices, button");
 	assert_eq!(said(&press(&mut app, "down")), "Queue, button");
 	assert_eq!(
 		said(&press(&mut app, "down")),
@@ -868,7 +890,7 @@ fn global_shortcuts_follow_spotify() {
 		"Tune by Band, 1:00 of 3:20, paused"
 	);
 	assert!(said(&press(&mut app, "f1")).starts_with("Keyboard help. F6 and Shift+F6"));
-	assert_eq!(said(&press(&mut app, "escape")), "Closed. Search, 1 of 11");
+	assert_eq!(said(&press(&mut app, "escape")), "Closed. Search, 1 of 17");
 	assert!(said(&press(&mut app, "ctrl+p")).starts_with("Settings."));
 }
 

@@ -40,6 +40,43 @@ pub enum Source {
 	},
 }
 
+/// A request to the Web API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebCall {
+	pub method: &'static str,
+	/// Under `/v1`, without a query: `me/library`, `playlists/<id>/items`...
+	pub path: String,
+	pub query: Vec<(&'static str, String)>,
+	pub body: Option<serde_json::Value>,
+}
+
+impl WebCall {
+	pub fn get(path: impl Into<String>) -> Self {
+		Self::new("GET", path)
+	}
+
+	pub fn new(method: &'static str, path: impl Into<String>) -> Self {
+		Self {
+			method,
+			path: path.into(),
+			query: Vec::new(),
+			body: None,
+		}
+	}
+
+	#[must_use]
+	pub fn query(mut self, key: &'static str, value: impl Into<String>) -> Self {
+		self.query.push((key, value.into()));
+		self
+	}
+
+	#[must_use]
+	pub fn body(mut self, body: serde_json::Value) -> Self {
+		self.body = Some(body);
+		self
+	}
+}
+
 /// One thing to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
@@ -59,6 +96,26 @@ pub enum Effect {
 		source: Source,
 		offset: u32,
 	},
+	/// Send a request to the Web API; the answer comes back as `Event::Web` with `then`.
+	Web {
+		call: WebCall,
+		then: crate::app::Then,
+	},
+	/// Every entry of a paged listing (`playlists/<id>/items`), as one JSON array; the answer comes
+	/// back as `Event::Web` with `then`.
+	WebAll {
+		path: String,
+		then: crate::app::Then,
+	},
+	/// Play these songs, from the one at `offset`, on the Soloist device.
+	PlayUris {
+		uris: Vec<String>,
+		offset: usize,
+	},
+	/// Move playback to another of the account's devices (`play` it there).
+	Transfer(String),
+	/// Look up the lyrics of a song; the answer comes back as `Event::Lyrics`.
+	FetchLyrics(crate::lyrics::Query),
 	/// Play a song within its playlist or album through the Web API.
 	PlayInContext {
 		context: String,

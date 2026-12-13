@@ -48,6 +48,18 @@ pub enum Event {
 	Updated(Result<std::path::PathBuf, String>),
 	/// Something Soloist wrote in its log.
 	SoloistLog(crate::soloist::LogNote),
+	/// The Web API's answer to `Effect::Web` or `Effect::WebAll`.
+	Web {
+		then: Box<Then>,
+		result: Result<serde_json::Value, String>,
+	},
+	/// lrclib's answer for a song: its lyrics, none, or why it failed.
+	Lyrics {
+		uri: String,
+		result: Result<Option<crate::lyrics::Lyrics>, String>,
+	},
+	/// A quarter of a second went by.
+	Tick,
 }
 
 /// What was playing before Soloist restarted, to go on with.
@@ -99,8 +111,14 @@ enum LibEntry {
 	Playlists,
 	Albums,
 	Podcasts,
+	Episodes,
+	Audiobooks,
 	Artists,
 	Dj,
+	Recent,
+	TopTracks,
+	TopArtists,
+	NewReleases,
 	SignIn,
 	Setup,
 	Pair,
@@ -139,6 +157,10 @@ struct View {
 	appending: bool,
 	rows: Vec<Row>,
 	list: ListBox,
+	/// The item opened in this view (a playlist, album...).
+	opened: Option<Item>,
+	/// Enter plays the song and the ones after it (top songs, recently played).
+	plays_through: bool,
 }
 
 impl View {
@@ -159,6 +181,8 @@ impl View {
 			appending: false,
 			rows: Vec::new(),
 			list: ListBox::default(),
+			opened: None,
+			plays_through: false,
 		};
 		view.rebuild();
 		view
@@ -213,10 +237,14 @@ enum Control {
 	Device,
 	Output,
 	Quality,
+	SongInfo,
+	Lyrics,
+	SleepTimer,
+	Devices,
 	Queue,
 }
 
-const CONTROLS: [Control; 12] = [
+const CONTROLS: [Control; 16] = [
 	Control::NowPlaying,
 	Control::Previous,
 	Control::PlayPause,
@@ -228,6 +256,10 @@ const CONTROLS: [Control; 12] = [
 	Control::Device,
 	Control::Output,
 	Control::Quality,
+	Control::SongInfo,
+	Control::Lyrics,
+	Control::SleepTimer,
+	Control::Devices,
 	Control::Queue,
 ];
 
@@ -254,6 +286,36 @@ enum MenuAction {
 	/// Play on this output device (`None`: the system's default), given as ID and name.
 	Output(Option<(String, String)>),
 	Close,
+	/// Save, like or follow it, or the reverse.
+	Toggle(Item),
+	/// Choose a playlist to add these to.
+	AddTo(actions::Adding),
+	AddToPlaylist {
+		playlist: Link,
+		adding: actions::Adding,
+	},
+	NewPlaylist(Option<actions::Adding>),
+	EditPlaylist(Item),
+	RemoveFromPlaylist,
+	Duplicates(Item),
+	/// Ask first; `Confirmed` does it.
+	Confirm(actions::Pending),
+	Confirmed(actions::Pending),
+	CopyLink(Item),
+	Info(Item),
+	Lyrics(Item),
+	/// Go to this point of the song (a line of its lyrics).
+	Seek(u64),
+	SingAlong,
+	Sleep(actions::Sleep),
+	SleepOff,
+	/// Move playback to the device with this id.
+	Device(String),
+	/// Open a list that plays through: top songs of a time range.
+	Top {
+		title: String,
+		path: String,
+	},
 }
 
 /// A menu over the panes: an item's actions, the help, or the setup.
@@ -262,6 +324,8 @@ struct Menu {
 	actions: Vec<MenuAction>,
 	/// The setup's entries change as its steps are done.
 	is_setup: bool,
+	/// A song's lyrics, whose Sing along row changes.
+	is_lyrics: bool,
 }
 
 /// The settings dialog: which tab and control, and the text being edited.
@@ -321,6 +385,17 @@ pub struct App {
 	stalls: u32,
 	/// DJ was asked for and hasn't started: Soloist going idle then means the account has no DJ.
 	awaiting_dj: bool,
+	/// The signed-in user's id, to know their own playlists.
+	my_id: Option<String>,
+	/// The lyrics of the song playing (or last asked for), and the last line Sing along spoke.
+	lyrics: Option<crate::lyrics::Lyrics>,
+	sung: Option<usize>,
+	/// Show these lyrics when they arrive (the user asked for them).
+	lyrics_to_show: Option<String>,
+	sleep: Option<actions::Sleep>,
+	/// The song taken out of a playlist last, to put back.
+	undo: Option<actions::Removed>,
+	form: Option<form::PlaylistForm>,
 	/// The build expires soon: fetch the new one once nothing plays. Done at most once a run.
 	soloist_update_due: bool,
 	soloist_auto_updated: bool,
@@ -381,6 +456,13 @@ impl App {
 			sound_opened_ms: 0.0,
 			stalls: 0,
 			awaiting_dj: false,
+			my_id: None,
+			lyrics: None,
+			sung: None,
+			lyrics_to_show: None,
+			sleep: None,
+			undo: None,
+			form: None,
 			soloist_update_due: false,
 			soloist_auto_updated: false,
 			update: None,
@@ -412,6 +494,7 @@ impl App {
 		if self.config.check_for_updates {
 			self.out.push(Effect::CheckForUpdate { manual: false });
 		}
+		self.ask_who_i_am();
 		self.take()
 	}
 
@@ -481,12 +564,17 @@ impl App {
 			Event::SignedIn(Ok(())) => {
 				self.signed_in = true;
 				self.out.say(s::SIGNED_IN);
+				self.my_id = None;
+				self.ask_who_i_am();
 				self.rebuild_library();
 				self.refresh_setup();
 				self.refresh_settings();
 			}
 			Event::SignedIn(Err(reason)) | Event::Notice(reason) => self.out.say(reason),
 			Event::SoloistLog(note) => self.soloist_log(note),
+			Event::Web { then, result } => self.web_done(*then, result),
+			Event::Lyrics { uri, result } => self.lyrics_arrived(&uri, result),
+			Event::Tick => self.tick(),
 			Event::UpdateChecked { result, manual } => self.update_checked(result, manual),
 			Event::Updated(Ok(path)) => {
 				self.out.sound(Sound::Loaded);
@@ -518,8 +606,14 @@ impl App {
 			LibEntry::Playlists,
 			LibEntry::Albums,
 			LibEntry::Podcasts,
+			LibEntry::Episodes,
+			LibEntry::Audiobooks,
 			LibEntry::Artists,
 			LibEntry::Dj,
+			LibEntry::Recent,
+			LibEntry::TopTracks,
+			LibEntry::TopArtists,
+			LibEntry::NewReleases,
 		];
 		if !self.signed_in {
 			entries.push(LibEntry::SignIn);
@@ -558,8 +652,23 @@ impl App {
 			LibEntry::Albums => path(s::LIB_ALBUMS, "me/albums"),
 			LibEntry::Podcasts => path(s::LIB_PODCASTS, "me/shows"),
 			LibEntry::Artists => path(s::LIB_ARTISTS, "me/following"),
+			LibEntry::Episodes => path(s::LIB_EPISODES, "me/episodes"),
+			LibEntry::Audiobooks => path(s::LIB_AUDIOBOOKS, "me/audiobooks"),
+			LibEntry::NewReleases => path(s::LIB_NEW_RELEASES, "browse/new-releases"),
 			LibEntry::Dj => {
 				self.play_dj();
+				return;
+			}
+			LibEntry::Recent => {
+				self.open_plays_through(s::LIB_RECENT, "me/player/recently-played");
+				return;
+			}
+			LibEntry::TopTracks => {
+				self.open_top("tracks");
+				return;
+			}
+			LibEntry::TopArtists => {
+				self.open_top("artists");
 				return;
 			}
 			LibEntry::SignIn => {
@@ -643,6 +752,7 @@ impl App {
 			_ => return,
 		};
 		self.open_view(&item.name, Source::Path { path, context });
+		self.top_mut().opened = Some(item.clone());
 	}
 
 	/// Load the first page of the top view, or (append) its next page.
@@ -839,6 +949,17 @@ impl App {
 			self.show_item_menu();
 			return true;
 		}
+		if key.alt && !key.ctrl && !key.shift && self.move_key(&key.name) {
+			return true;
+		}
+		if key.plain() && !key.shift && key.name == "delete" && self.own_playlist_view().is_some() {
+			self.remove_current();
+			return true;
+		}
+		if key.is("z", true, false, false) && self.undo.is_some() {
+			self.undo_remove();
+			return true;
+		}
 		let mut out = Out::default();
 		let result = self.top_mut().list.key(key, wrap, &mut out);
 		self.out.0.append(&mut out.0);
@@ -866,6 +987,9 @@ impl App {
 			}
 			Some(Row::Item(index)) => {
 				let item = self.top().items[index].clone();
+				if item.unplayable.is_none() && self.play_through(index) {
+					return;
+				}
 				if item.kind.opens() {
 					self.open_item(&item);
 				} else {
@@ -921,36 +1045,6 @@ impl App {
 
 	// --- Menus ------------------------------------------------------------------------
 
-	fn show_item_menu(&mut self) {
-		let Some(item) = self.top().current_item().cloned() else {
-			self.out.sound(Sound::Edge);
-			return;
-		};
-		let mut entries: Vec<(String, MenuAction)> = Vec::new();
-		if item.kind.opens() {
-			entries.push((s::MENU_OPEN.into(), MenuAction::Open(item.clone())));
-		}
-		if item.kind.playable() {
-			entries.push((s::MENU_PLAY.into(), MenuAction::Play(item.clone())));
-		}
-		if item.kind.queueable() {
-			entries.push((s::MENU_QUEUE.into(), MenuAction::Queue(item.clone())));
-		}
-		if let Some(album) = item.album.clone() {
-			entries.push((
-				format!("{}: {}", s::MENU_ALBUM, album.name),
-				MenuAction::Album(album),
-			));
-		}
-		if let Some(artist) = item.artist.clone().filter(|_| item.kind != Kind::Artist) {
-			entries.push((
-				format!("{}: {}", s::MENU_ARTIST, artist.name),
-				MenuAction::Artist(artist),
-			));
-		}
-		self.open_menu(s::MENU_ACTIONS, entries);
-	}
-
 	fn open_help(&mut self) {
 		let entries = s::HELP
 			.iter()
@@ -977,6 +1071,7 @@ impl App {
 			list,
 			actions,
 			is_setup: false,
+			is_lyrics: false,
 		});
 	}
 
@@ -1036,6 +1131,7 @@ impl App {
 			list,
 			actions,
 			is_setup: false,
+			is_lyrics: false,
 		});
 	}
 
@@ -1114,6 +1210,13 @@ impl App {
 			self.close_menu();
 			return;
 		}
+		if key.is("c", true, false, false) {
+			if let Some(row) = menu.list.current().map(|r| menu.list.rows()[r].clone()) {
+				self.out.push(Effect::SetClipboard(row));
+				self.out.say_now(s::COPIED);
+			}
+			return;
+		}
 		let mut out = Out::default();
 		let result = menu.list.key(key, true, &mut out);
 		self.out.0.append(&mut out.0);
@@ -1136,6 +1239,9 @@ impl App {
 					return self.install_update();
 				}
 				MenuAction::Close => return self.close_menu(),
+				// Lyrics stay open: a line goes there in the song, Sing along flips.
+				MenuAction::Seek(at) => return self.seek_to(at),
+				MenuAction::SingAlong => return self.toggle_sing_along(),
 				MenuAction::Output(device) => {
 					self.menu = None;
 					return self.set_output(device);
@@ -1167,7 +1273,9 @@ impl App {
 					};
 					self.open_item(&item);
 				}
-				_ => {}
+				other => {
+					self.item_action(other);
+				}
 			}
 		}
 	}
@@ -1263,6 +1371,7 @@ impl App {
 			list,
 			actions,
 			is_setup: true,
+			is_lyrics: false,
 		});
 	}
 
@@ -1498,6 +1607,7 @@ impl App {
 			list,
 			actions: vec![MenuAction::UpdateNow, MenuAction::UpdateNotes, MenuAction::Close],
 			is_setup: false,
+			is_lyrics: false,
 		});
 	}
 
@@ -1684,6 +1794,9 @@ impl App {
 				if setting.id.is_equalizer() {
 					self.eq_dirty = true;
 				}
+				if setting.id == Id::SingAlong {
+					self.lyrics_for_playing();
+				}
 				if setting.id == Id::MediaKeys {
 					self.out.push(Effect::MediaKeys(self.config.media_keys));
 				}
@@ -1848,6 +1961,25 @@ impl App {
 				s::BUTTON
 			),
 			Control::Quality => format!("{}: {}", s::QUALITY, self.quality_words()),
+			Control::SongInfo | Control::Lyrics => {
+				let label = if control == Control::SongInfo {
+					s::SONG_INFO
+				} else {
+					s::LYRICS
+				};
+				if self.playback.item.as_ref().is_some_and(|e| !e.uri.is_empty()) {
+					format!("{label}, {}", s::BUTTON)
+				} else {
+					format!("{label}, {}, {}", s::BUTTON, s::NOTHING_PLAYING)
+				}
+			}
+			Control::SleepTimer => format!(
+				"{}, {}{}",
+				s::SLEEP_TIMER,
+				s::BUTTON,
+				self.sleep_words().map_or_else(String::new, |w| format!(", {w}"))
+			),
+			Control::Devices => format!("{}, {}", s::DEVICES, s::BUTTON),
 			Control::Queue => format!("{}, {}", s::QUEUE, s::BUTTON),
 		}
 	}
@@ -1864,6 +1996,10 @@ impl App {
 	}
 
 	fn player_key(&mut self, key: &KeyEvent) -> bool {
+		if (key.name == "apps" && key.plain()) || key.is("f10", false, true, false) {
+			self.show_playing_menu();
+			return true;
+		}
 		if !key.plain() {
 			return false;
 		}
@@ -1920,6 +2056,10 @@ impl App {
 			Control::Device => self.toggle_device(),
 			Control::Output => self.choose_output(),
 			Control::Quality => self.report_quality(),
+			Control::SongInfo => self.playing_info(),
+			Control::Lyrics => self.playing_lyrics(),
+			Control::SleepTimer => self.open_sleep_timer(),
+			Control::Devices => self.list_devices(),
 			Control::Queue => self.toggle_queue(),
 		}
 	}
@@ -2103,6 +2243,10 @@ impl App {
 			self.menu_key(key);
 			return;
 		}
+		if self.form.is_some() {
+			self.form_key(key);
+			return;
+		}
 		if self.settings.is_some() {
 			self.settings_key(key);
 			return;
@@ -2176,6 +2320,17 @@ impl App {
 			"d" if ctrl && !shift && !alt => self.toggle_device(),
 			"i" if ctrl && !shift && !alt => self.out.say_now(self.now_playing()),
 			"p" if ctrl && !shift && !alt => self.open_settings(),
+			"l" if ctrl && shift && !alt => self.like_playing(),
+			"p" if ctrl && shift && !alt => self.add_playing(),
+			"f" if ctrl && shift && !alt => self.follow_playing(),
+			"c" if ctrl && shift && !alt => self.copy_playing_link(),
+			"n" if ctrl && shift && !alt => self.say_next_in_queue(),
+			"i" if ctrl && shift && !alt => self.playing_info(),
+			"y" if ctrl && shift && !alt => self.playing_lyrics(),
+			"a" if ctrl && shift && !alt => self.toggle_sing_along(),
+			"t" if ctrl && shift && !alt => self.open_sleep_timer(),
+			"d" if ctrl && shift && !alt => self.list_devices(),
+			"o" if ctrl && !shift && !alt => self.play_from_link(),
 			_ => return false,
 		}
 		true
@@ -2237,6 +2392,8 @@ impl App {
 			}
 			Change::Track => {
 				self.awaiting_dj = false;
+				self.item_ended();
+				self.lyrics_for_playing();
 				let title = self.playback.title();
 				if self.config.announce_tracks
 					&& let Some(title) = &title
@@ -2285,6 +2442,12 @@ fn library_row(entry: &LibEntry) -> String {
 		LibEntry::Podcasts => s::LIB_PODCASTS.into(),
 		LibEntry::Artists => s::LIB_ARTISTS.into(),
 		LibEntry::Dj => s::LIB_DJ.into(),
+		LibEntry::Episodes => s::LIB_EPISODES.into(),
+		LibEntry::Audiobooks => s::LIB_AUDIOBOOKS.into(),
+		LibEntry::Recent => s::LIB_RECENT.into(),
+		LibEntry::TopTracks => s::LIB_TOP_TRACKS.into(),
+		LibEntry::TopArtists => s::LIB_TOP_ARTISTS.into(),
+		LibEntry::NewReleases => s::LIB_NEW_RELEASES.into(),
 		LibEntry::SignIn => s::LIB_SIGN_IN.into(),
 		LibEntry::Setup => s::LIB_SETUP.into(),
 		LibEntry::Pair => s::LIB_PAIR.into(),
@@ -2292,6 +2455,10 @@ fn library_row(entry: &LibEntry) -> String {
 		LibEntry::Help => s::LIB_HELP.into(),
 	}
 }
+
+mod actions;
+mod form;
+pub use actions::Then;
 
 #[cfg(test)]
 mod tests;

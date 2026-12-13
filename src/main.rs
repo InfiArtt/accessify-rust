@@ -17,6 +17,7 @@ mod input;
 mod installer;
 mod keys;
 mod list;
+mod lyrics;
 mod model;
 mod platform;
 mod playback;
@@ -40,6 +41,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use strings as s;
 use webapi::WebApi;
+
+/// How often the app hears the time go by.
+const TICK: std::time::Duration = std::time::Duration::from_millis(250);
 
 fn now_ms() -> f64 {
 	SystemTime::now()
@@ -202,6 +206,39 @@ impl World {
 						Source::Path { path, .. } => api.list(path, offset),
 					},
 				}),
+				Effect::Web { call, then } => self.background(move |api| {
+					let query: Vec<(&str, String)> =
+						call.query.iter().map(|(k, v)| (*k, v.clone())).collect();
+					Event::Web {
+						then: Box::new(then),
+						result: api.request(call.method, &call.path, &query, call.body.as_ref()),
+					}
+				}),
+				Effect::WebAll { path, then } => self.background(move |api| Event::Web {
+					then: Box::new(then),
+					result: api.all_items(&path),
+				}),
+				Effect::PlayUris { uris, offset } => {
+					let device = self.config.device_name.clone();
+					self.background(move |api| match api.play_uris(&device, &uris, offset) {
+						Ok(()) => Event::Notice(String::new()),
+						Err(reason) => Event::Notice(s::failed(&reason)),
+					});
+				}
+				Effect::Transfer(device) => self.background(move |api| match api.transfer(&device) {
+					Ok(()) => Event::Notice(String::new()),
+					Err(reason) => Event::Notice(s::failed(&reason)),
+				}),
+				Effect::FetchLyrics(query) => {
+					let poster = self.poster.clone();
+					std::thread::spawn(move || {
+						let result = lyrics::fetch(&query);
+						poster.post(Event::Lyrics {
+							uri: query.uri,
+							result,
+						});
+					});
+				}
 				Effect::PlayInContext { context, uri } => {
 					let device = self.config.device_name.clone();
 					let soloist = self.soloist.clone();
@@ -368,10 +405,24 @@ fn main() {
 		Box::new(now_ms),
 	);
 	world.start_soloist();
+	// A steady beat for what happens in time: lyrics sung along, the sleep timer.
+	let ticker = world.poster.clone();
+	std::thread::spawn(move || {
+		loop {
+			std::thread::sleep(TICK);
+			ticker.post(Event::Tick);
+		}
+	});
 	let mut first = app.start();
 	if let Some(text) = notice {
 		first.push(Effect::Say {
 			text,
+			interrupt: false,
+		});
+	}
+	if world.api.needs_new_permissions() {
+		first.push(Effect::Say {
+			text: s::NEW_PERMISSIONS.into(),
 			interrupt: false,
 		});
 	}
