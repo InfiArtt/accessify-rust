@@ -587,7 +587,7 @@ pub fn char_name(c: char) -> String {
 }
 
 /// The keyboard help, line by line.
-pub const HELP: [&str; 29] = [
+pub const HELP: [&str; 35] = [
 	"F6 and Shift+F6: move between the library, the main view, the now playing bar and the queue panel",
 	"Control+1 to Control+4: go to the library, main view, now playing bar or queue panel",
 	"Up and down arrows: move in a list. Home and End: first and last. Page Up and Page Down: ten at a time",
@@ -615,7 +615,20 @@ pub const HELP: [&str; 29] = [
 	"Left and Right change the position, volume and repeat mode; Home and End go to their ends",
 	"Enter or Space presses a button or flips a check box",
 	"In the queue panel: Enter plays that song now. Escape closes the panel",
-	"The library: Search, Liked Songs, Playlists, Albums, Podcasts, Artists and DJ; Enter opens one",
+	"The library: Search, Liked Songs, Playlists, Albums, Podcasts, Saved Episodes, Audiobooks, Artists, DJ, \
+	Recently Played, Top Songs, Top Artists and New Releases; Enter opens one",
+	"Applications key on an item, or in the now playing bar for what plays: like or save it, add it to a \
+	playlist, go to its album or artist, follow, copy its link, its lyrics and song info",
+	"Control+Shift+L: like or unlike what plays. Control+Shift+P: add it to a playlist. Control+Shift+F: \
+	follow its artist",
+	"Control+Shift+C: copy the link of what plays. Control+Shift+I: song info. Control+Shift+N: say what \
+	plays next",
+	"Control+Shift+Y: lyrics; Enter on a line goes there. Control+Shift+A: Sing along, which reads each \
+	line a moment before it is sung",
+	"Control+Shift+T: sleep timer. Control+Shift+D: your devices, to move playback. Control+O: play the \
+	Spotify link on the clipboard",
+	"In your own playlists: Alt with Up, Down, Home or End moves a song, Delete takes it out, Control+Z \
+	puts it back. New playlist is in Add to playlist",
 	"Setup, signing in, pairing again and the settings are at the end of the library",
 ];
 

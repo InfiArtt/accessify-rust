@@ -4,6 +4,34 @@ Each version gets a `## Version <version>` section; pushing a new version in `Ca
 publishes it as a GitHub release with that section as its notes. Changes not released yet go under
 `## Unreleased`.
 
+## Version 0.4.0
+
+Everything Accessify Play could do, in Accessify. Spotify asks you to sign in once more, for the new
+permissions: playlists, saving, following, your top songs and what you played.
+
+* DJ in the library: Spotify's DJ, voice and all. When the account has no DJ, Accessify says so.
+* More in the library: Saved Episodes, Audiobooks, Recently Played, Top Songs and Top Artists (the last
+  4 weeks, 6 months or all time), and New Releases. A song of Top Songs or Recently Played plays with
+  the ones after it.
+* The Applications key on any item offers what fits it: like or save it, follow, add a song or a whole
+  album to one of your playlists, song info, lyrics, go to the album or each artist, an artist's top
+  songs, and copy the link.
+* In the now playing bar, the Applications key does the same for what plays, and new buttons open Song
+  info, Lyrics, the Sleep timer and Devices. Nothing playing? They say so.
+* Your playlists: make one (name, description, public) or edit its details in a form; move songs with
+  Alt and the arrows, Home or End; Delete takes a song out and Control+Z puts it back; remove
+  duplicates, clear or delete a playlist, each after asking.
+* Song info: album, number on it, length, popularity, release date, label, copyright, the artist's
+  genres and followers. Spotify keeps songwriters and producers to itself.
+* Lyrics from lrclib.net; Enter on a line goes there in the song. Sing along reads each line a second
+  before it is sung; how early is a setting.
+* Sleep timer: 10 to 120 minutes, or the end of the song or episode.
+* Devices: move playback to your phone or another device, and back.
+* Control+O plays the Spotify link on the clipboard.
+* Shortcuts for what plays: Control+Shift with L (like), P (add to playlist), F (follow the artist),
+  C (copy link), I (song info), N (what's next), Y (lyrics), A (Sing along), T (sleep timer) and
+  D (devices).
+
 ## Version 0.3.2
 
 * What Spotify won't play for your account now says why, in the list and when you press Enter: an

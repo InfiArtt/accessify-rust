@@ -33,13 +33,16 @@ Setup stays in the library to come back to.
 
 F6 and Shift+F6 move between them; Control+1 to Control+4 jump to one.
 
-* **Library**: Search, Liked Songs, Playlists, Albums, Podcasts, Artists, then Setup, Pair the device
-  again, Settings and Keyboard help.
+* **Library**: Search, Liked Songs, Playlists, Albums, Podcasts, Saved Episodes, Audiobooks, Artists,
+  DJ, Recently Played, Top Songs, Top Artists and New Releases, then Setup, Pair the device again,
+  Settings and Keyboard help. Top Songs and Top Artists ask for a time range: the last 4 weeks, the
+  last 6 months or all time. A song of Top Songs or Recently Played plays with the ones after it.
 * **Main**: what you opened. In the search, Tab moves between the search field, the search type and the
   results.
 * **Now playing bar**: what plays, Previous, Play or Pause, Next, Position, Volume, Shuffle, Repeat,
-  Active device, Output device, Audio quality and Queue. Tab, Up and Down move; Left and Right change; Enter or Space
-  presses.
+  Active device, Output device, Audio quality, Song info, Lyrics, Sleep timer, Devices and Queue. Tab,
+  Up and Down move; Left and Right change; Enter or Space presses. The Applications key there opens
+  the actions of what plays.
 * **Queue panel**: the songs up next, opened and closed with Control+E. Enter plays a song now.
 
 Every list says "item, 3 of 12". Typing letters filters a list; Backspace removes a letter and Escape
@@ -51,7 +54,8 @@ Control+P, or Settings in the library. Control+Tab changes the tab; Tab and the 
 Right change a value; Enter presses a button or edits text. Every change is saved and used at once, and
 Soloist restarts by itself when a change needs it.
 
-* **Playback**: announce new songs, volume step, seek step, starting volume.
+* **Playback**: announce new songs, Sing along and how early it reads a line, volume step, seek step,
+  starting volume.
 * **Equalizer**: on or off, preset, the six bands, save as a preset of your own, delete it, apply now.
 * **Interface**: interface sounds, lists wrap around, media keys, typing echo, results per search.
 * **Soloist**: device name, output device, cache size, detailed log, the build's version and the days
@@ -97,6 +101,47 @@ The keyboard's Play/Pause, Next, Previous and Stop keys control Accessify from a
 Spotify's app (Settings, Interface tab, turns this off). Soloist starts at the volume it had last,
 unless a starting volume is chosen in Settings, Playback tab.
 
+## Actions on items
+
+The Applications key (or Shift+F10) on an item opens what can be done with it; in the now playing bar
+it does the same for what plays. Only what fits the item is offered:
+
+* Play, Add to queue, Song info, Lyrics.
+* Like or unlike a song; save an album, podcast, episode or audiobook to your library or remove it;
+  follow or unfollow an artist or someone else's playlist. Accessify asks Spotify first, so it always
+  does the opposite of what is now.
+* Add to playlist, for a song or a whole album. Only your own playlists are offered, with New playlist
+  first. Songs already in the playlist are skipped; when all of them are there, Accessify asks first.
+* Go to the album, go to each artist, follow the artist, an artist's top songs.
+* Copy link: the song's page on open.spotify.com, to share.
+
+Control+O plays (or opens) the Spotify link on the clipboard.
+
+## Your playlists
+
+* **New playlist** (in Add to playlist) and **Edit details** open a form: name, description, public.
+  Tab moves, typing goes into the field, Enter saves, Escape cancels.
+* In your own playlist, Alt with Up, Down, Home or End moves a song; Delete takes it out, and
+  Control+Z puts it back where it was.
+* **Remove duplicates** says how many copies there are and asks first; **Clear playlist** and **Delete
+  playlist** ask first too. For someone else's playlist, Follow or unfollow takes their place.
+
+## Song info and lyrics
+
+* **Song info**: the song, its artists, album, number on the album, length, popularity, release date,
+  label and copyright, the artist's genres and followers, and the audio quality when it plays. A line
+  per row; Control+C copies one. Spotify does not give songwriters or producers to other apps.
+* **Lyrics** come from lrclib.net. Enter on a line goes to that moment of the song. **Sing along**, the
+  first row (or Control+Shift+A), reads each line a moment before it is sung, a second by default;
+  Settings, Playback, changes how early.
+
+## Sleep timer and devices
+
+* **Sleep timer** stops playback after 10 to 120 minutes, or at the end of the song or episode. It says
+  how long is left, and can be turned off.
+* **Devices** lists the devices of your Spotify account; Enter moves playback there, or back to
+  Accessify.
+
 ## Audio quality
 
 Audio quality in the now playing bar says what Soloist streams: codec, the song's average bitrate,
@@ -117,8 +162,12 @@ Press F1 in the app for the full list. The main ones follow Spotify's desktop ap
 * Control+L or Control+K: search
 * Alt+Left or Backspace: back
 * Enter: open or play. Shift+Enter: add a song to the queue
-* Applications key or Shift+F10: actions (Play, Add to queue, Go to album, Go to artist)
+* Applications key or Shift+F10: actions on the item, or on what plays in the now playing bar
 * Control+E: queue panel. Control+D: active device. Control+I: what is playing. Control+P: settings
+* Control+Shift+L: like. Control+Shift+P: add to playlist. Control+Shift+F: follow the artist
+* Control+Shift+C: copy the link. Control+Shift+I: song info. Control+Shift+N: what plays next
+* Control+Shift+Y: lyrics. Control+Shift+A: Sing along. Control+Shift+T: sleep timer
+* Control+Shift+D: devices. Control+O: play the link on the clipboard
 
 ## What Soloist does not offer
 

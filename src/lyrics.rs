@@ -131,7 +131,8 @@ fn from_record(record: &Value, uri: &str) -> Option<Lyrics> {
 	})
 }
 
-/// Read LRC text: `[mm:ss.xx] words`, perhaps several times on one line. Empty lines are dropped.
+/// Read LRC text: `[mm:ss.xx] words`, perhaps several times on one line. Lines without words
+/// (empty, or only a music note) are dropped.
 pub fn parse_lrc(text: &str) -> Vec<Line> {
 	let mut lines = Vec::new();
 	for raw in text.lines() {
@@ -145,7 +146,8 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
 			rest = after[end + 1..].trim_start();
 		}
 		let words = rest.trim();
-		if words.is_empty() || times.is_empty() {
+		// Lines of only music notes or dashes say nothing.
+		if !words.chars().any(char::is_alphanumeric) || times.is_empty() {
 			continue;
 		}
 		for at in times {
@@ -182,7 +184,7 @@ mod tests {
 	#[test]
 	fn lrc_lines_are_read_in_time_order() {
 		let lines =
-			parse_lrc("[ar: Someone]\n[00:12.50] First\n\n[00:05.1][01:00.123]Chorus\n[00:20]\nNo time");
+			parse_lrc("[ar: Someone]\n[00:12.50] First\n\n[00:05.1][01:00.123]Chorus\n[00:20]\n[00:30] ♪\nNo time");
 		assert_eq!(
 			lines,
 			[
