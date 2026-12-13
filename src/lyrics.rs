@@ -183,8 +183,9 @@ mod tests {
 
 	#[test]
 	fn lrc_lines_are_read_in_time_order() {
-		let lines =
-			parse_lrc("[ar: Someone]\n[00:12.50] First\n\n[00:05.1][01:00.123]Chorus\n[00:20]\n[00:30] ♪\nNo time");
+		let lines = parse_lrc(
+			"[ar: Someone]\n[00:12.50] First\n\n[00:05.1][01:00.123]Chorus\n[00:20]\n[00:30] ♪\nNo time",
+		);
 		assert_eq!(
 			lines,
 			[
